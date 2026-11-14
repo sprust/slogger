@@ -9,24 +9,18 @@ import (
 	"slogger/pkg/foundation/logging"
 	"syscall"
 	"time"
-
-	"slogger/pkg/contracts"
 )
 
 var instance *App
 
-type App struct {
-	modules contracts.Modules
-}
+type App struct{}
 
-func InitApp(modules contracts.Modules) *App {
+func InitApp() *App {
 	if instance != nil {
 		panic("app already initialized")
 	}
 
-	instance = &App{
-		modules: modules,
-	}
+	instance = &App{}
 
 	return instance
 }

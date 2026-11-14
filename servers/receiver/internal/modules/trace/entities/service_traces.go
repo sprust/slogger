@@ -44,7 +44,3 @@ func (t *ServiceTraces) AddUpdating(trace *TraceUpdating) {
 
 	t.items[trace.TraceId].Updating = trace
 }
-
-func (t *ServiceTraces) Count() int {
-	return len(t.items)
-}

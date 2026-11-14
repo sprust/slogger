@@ -15,7 +15,7 @@ type Config interface {
 	Password() string
 }
 
-type mysql struct {
+type clickhouse struct {
 	url      string
 	database string
 	username string
@@ -24,7 +24,7 @@ type mysql struct {
 
 func Get() Config {
 	once.Do(func() {
-		instance = &mysql{
+		instance = &clickhouse{
 			url:      os.Getenv("CLICKHOUSE_URL"),
 			database: os.Getenv("CLICKHOUSE_DATABASE"),
 			username: os.Getenv("CLICKHOUSE_USERNAME"),
@@ -35,18 +35,18 @@ func Get() Config {
 	return instance
 }
 
-func (c *mysql) Url() string {
+func (c *clickhouse) Url() string {
 	return c.url
 }
 
-func (c *mysql) Database() string {
+func (c *clickhouse) Database() string {
 	return c.database
 }
 
-func (c *mysql) Username() string {
+func (c *clickhouse) Username() string {
 	return c.username
 }
 
-func (c *mysql) Password() string {
+func (c *clickhouse) Password() string {
 	return c.password
 }

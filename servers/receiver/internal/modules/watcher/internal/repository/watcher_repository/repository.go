@@ -35,7 +35,6 @@ type row struct {
 
 type Repository interface {
 	FindEnabled(ctx context.Context) ([]Watcher, int, error)
-	Close() error
 }
 
 func NewMysqlRepository(conn *mysql.Connection, table string) *MysqlRepository {
@@ -94,8 +93,4 @@ func (r *MysqlRepository) FindEnabled(ctx context.Context) ([]Watcher, int, erro
 	}
 
 	return watchers, len(rows), nil
-}
-
-func (r *MysqlRepository) Close() error {
-	return r.conn.Close()
 }

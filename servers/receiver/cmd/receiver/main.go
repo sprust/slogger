@@ -11,7 +11,6 @@ import (
 	"slogger/internal/config"
 	"slogger/internal/modules/trace_metric"
 	"slogger/internal/modules/watcher"
-	"slogger/pkg/contracts"
 	"slogger/pkg/foundation/app"
 	"time"
 
@@ -27,7 +26,7 @@ func init() {
 }
 
 func main() {
-	application := app.InitApp(contracts.Modules{})
+	application := app.InitApp()
 	socketPort := config.Get().Receiver().SocketPort()
 
 	socketServer := socket_server.New("tcp", ":"+socketPort)
