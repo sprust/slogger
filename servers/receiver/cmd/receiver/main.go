@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
-	"os/signal"
 	"runtime"
 	"slogger/cmd/receiver/socket_server"
 	"slogger/cmd/receiver/traces_transporter"
 	"slogger/internal/config"
 	"slogger/internal/modules/trace_metric"
 	"slogger/internal/modules/watcher"
-	"slogger/pkg/foundation/logging"
-	"syscall"
+	"slogger/pkg/contracts"
+	"slogger/pkg/foundation/app"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -28,122 +27,48 @@ func init() {
 }
 
 func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	logger := logging.Init()
-	defer func(logger *logging.Logger) {
-		err := logger.Close()
-
-		if err != nil {
-			panic(err)
-		}
-	}(logger)
-
-	signals := make(chan os.Signal, 4)
-	defer signal.Stop(signals)
-
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-
+	application := app.InitApp(contracts.Modules{})
 	socketPort := config.Get().Receiver().SocketPort()
 
 	socketServer := socket_server.New("tcp", ":"+socketPort)
 	transporterServer := traces_transporter.New()
 
-	done := make(chan error, 4)
+	err := application.Run(
+		socketServer.Run,
+		transporterServer.Run,
+		func(ctx context.Context) error {
+			watcher.Get().Run(ctx)
 
-	go func(ctx context.Context) {
-		done <- socketServer.Run(ctx)
-	}(ctx)
+			return nil
+		},
+		func(ctx context.Context) error {
+			trace_metric.Get().Run(ctx)
 
-	go func(ctx context.Context) {
-		done <- transporterServer.Run(ctx)
-	}(ctx)
+			return nil
+		},
+		func(ctx context.Context) error {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
 
-	// The watchers' own loop: keeps their filters current and writes closed buckets out.
-	//
-	// Waited for like the other two, because its flush takes the buckets out of memory
-	// before it writes them. A tick that started just before the signal has therefore
-	// already emptied the map the transporter's closing flush reads, so that one finds
-	// nothing, returns at once, and the process exits over a write still in flight —
-	// losing the fifteen seconds it was holding. Run returns between flushes, so waiting
-	// for it is enough.
-	go func(ctx context.Context) {
-		watcher.Get().Run(ctx)
+			for {
+				if ctx.Err() != nil {
+					return nil
+				}
 
-		done <- nil
-	}(ctx)
-
-	// The dashboard's counts, written out every fifteen seconds. Waited for for the same
-	// reason as the watchers' loop above: its last write may still be in flight.
-	go func(ctx context.Context) {
-		trace_metric.Get().Run(ctx)
-
-		done <- nil
-	}(ctx)
-
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
 				saveStats(socketServer, transporterServer)
 
-				time.Sleep(1 * time.Second)
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-ticker.C:
+				}
 			}
-		}
-	}()
+		},
+	)
 
-	select {
-	case err := <-done:
-		if err != nil {
-			panic(err)
-		}
-
-		slog.Warn("Completed successfully")
-	case sgn := <-signals:
-		switch sgn {
-		case syscall.SIGTERM, os.Interrupt:
-			if sgn == syscall.SIGTERM {
-				slog.Warn("Received stop (SIGTERM) signal")
-			} else {
-				slog.Warn("Received interrupt signal (Ctrl+C)")
-			}
-
-			cancel()
-
-			if waitForShutdown(done, 4, 10*time.Second) {
-				slog.Warn("Completed successfully by signal")
-			} else {
-				slog.Error("shutdown by timeout")
-			}
-		}
+	if err != nil {
+		panic(err)
 	}
-}
-
-// waitForShutdown waits for the long-running servers to report, and says whether all of
-// them did so before the deadline.
-//
-// All of them, not whichever finishes first. `done` is shared, and returning on the first
-// result ends the process while the other server is still unwinding — which used to mean
-// a batch cut in half, and now also means the watchers' last buckets never written, since
-// the transporter writes those after its loop ends.
-func waitForShutdown(done <-chan error, count int, timeout time.Duration) bool {
-	deadline := time.After(timeout)
-
-	for i := 0; i < count; i++ {
-		select {
-		case err := <-done:
-			if err != nil {
-				panic(err)
-			}
-		case <-deadline:
-			return false
-		}
-	}
-
-	return true
 }
 
 func saveStats(socketServer *socket_server.Server, transporterServer *traces_transporter.Transporter) {

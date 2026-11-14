@@ -123,7 +123,8 @@ Domain events are emitted for flows that trigger queues or framework side effect
 
 ### Receiver Tree
 
-- `servers/receiver/cmd/receiver/main.go` — main binary entrypoint. Loads `.env`, starts socket server and transporter, handles shutdown signals, and periodically saves runtime stats.
+- `servers/receiver/cmd/receiver/main.go` — main binary entrypoint. Loads `.env`, initializes the application, and supplies socket server, transporter, watcher, trace metric and runtime stats tasks to `App.Run`.
+- `servers/receiver/pkg/foundation/app` — runs tasks concurrently and owns logging and shutdown signals. A signal or any task completion cancels the shared context; the application waits up to ten seconds for the remaining tasks and returns collected errors, including a shutdown timeout when applicable.
 - `servers/receiver/cmd/stats/main.go` — local stats viewer that reads `storage/stats.json` and refreshes it in terminal.
 - `servers/receiver/internal/dto` — DTO definitions for incoming auth and trace messages.
 - `servers/receiver/internal/modules/{service,buffer,trace,trace_metric,watcher}` — concrete public entrypoints `Service`, `Buffer`, `Trace`, `TraceMetric` and `Watcher`. Module errors, Actions, stateful collectors and repositories stay inside each module's `internal` directory. Module `deps.Get()` creates shared repositories through constructors; Actions and collectors accept dependencies through `New(...)` and provide default instances through `Get()`. All Actions of a stateful module share its collector. Callers use module entrypoints, not another module's repositories. Trace storage rows and batch results live in `trace/entities`.
