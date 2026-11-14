@@ -7,11 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"slogger/internal/dto"
-	"slogger/internal/helpers/bson_helper"
-	"slogger/internal/helpers/datetime_helper"
-	"slogger/internal/helpers/json_helper"
 	"slogger/internal/modules/buffer/entities"
+	traceEntities "slogger/internal/modules/trace/entities"
 	"slogger/internal/platform/mongodb"
 	"slogger/pkg/foundation/errs"
 	"time"
@@ -33,6 +30,11 @@ const maxBatchBytes = 32 << 20
 // so it would take the whole batch down with it. `rawLen` records what was really there.
 const maxKeptRawBytes = 64 * 1024
 
+type invalidDoc struct {
+	Doc    bson.M
+	Reason string
+}
+
 // bufferDoc is what every buffer document has to carry to be worth acting on.
 type bufferDoc struct {
 	id        primitive.ObjectID
@@ -42,15 +44,18 @@ type bufferDoc struct {
 }
 
 type BufferRepository interface {
-	InsertCreatingTraces(ctx context.Context, serviceId int, traces []dto.TraceCreating) error
-	InsertUpdatingTraces(ctx context.Context, serviceId int, traces []dto.TraceUpdating) error
-	FindMany(ctx context.Context, limit int) (map[int]*dto.ServiceTraces, []entities.InvalidDoc, error)
-	DeleteByIds(ctx context.Context, ids []primitive.ObjectID) (int64, error)
-	MarkFailed(ctx context.Context, ids []primitive.ObjectID, maxAttempts int) error
-	MoveToInvalid(ctx context.Context, docs []entities.InvalidDoc) error
+	InsertCreatingTraces(ctx context.Context, serviceId int, traces []traceEntities.TraceCreating) error
+	InsertUpdatingTraces(ctx context.Context, serviceId int, traces []traceEntities.TraceUpdating) error
+	FindMany(ctx context.Context, limit int) (*entities.Batch, error)
+	DeleteByIds(ctx context.Context, ids []string) (int64, error)
+	MarkFailed(ctx context.Context, ids []string, maxAttempts int) error
 }
 
-func NewMongoBufferRepository(conn *mongodb.Connection, collectionName string, invalidCollectionName string) *MongoBufferRepository {
+func NewMongoBufferRepository(
+	conn *mongodb.Connection,
+	collectionName string,
+	invalidCollectionName string,
+) *MongoBufferRepository {
 	return &MongoBufferRepository{
 		conn:                  conn,
 		collectionName:        collectionName,
@@ -64,7 +69,11 @@ type MongoBufferRepository struct {
 	invalidCollectionName string
 }
 
-func (r *MongoBufferRepository) InsertCreatingTraces(ctx context.Context, serviceId int, traces []dto.TraceCreating) error {
+func (r *MongoBufferRepository) InsertCreatingTraces(
+	ctx context.Context,
+	serviceId int,
+	traces []traceEntities.TraceCreating,
+) error {
 	if len(traces) == 0 {
 		return nil
 	}
@@ -90,7 +99,11 @@ func (r *MongoBufferRepository) InsertCreatingTraces(ctx context.Context, servic
 	return nil
 }
 
-func (r *MongoBufferRepository) InsertUpdatingTraces(ctx context.Context, serviceId int, traces []dto.TraceUpdating) error {
+func (r *MongoBufferRepository) InsertUpdatingTraces(
+	ctx context.Context,
+	serviceId int,
+	traces []traceEntities.TraceUpdating,
+) error {
 	if len(traces) == 0 {
 		return nil
 	}
@@ -116,21 +129,13 @@ func (r *MongoBufferRepository) InsertUpdatingTraces(ctx context.Context, servic
 	return nil
 }
 
-// FindMany reads a batch of the buffer, oldest first.
-//
-// Nothing is filtered out of the query. A document a filter skipped would never reach the
-// transporter, so its id would never reach DeleteByIds or MarkFailed either — its attempt
-// counter would not move, it would never reach the invalid buffer, and it would sit in the
-// collection for good. Everything is read instead, and what cannot be acted on is returned
-// as invalid so the caller can move it out on the same pass.
-//
-// That is the second return value: documents on their way to the invalid buffer, each
-// with the reason it could not be used.
-func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (map[int]*dto.ServiceTraces, []entities.InvalidDoc, error) {
+// Invalid records are moved out on the same pass so they cannot permanently occupy
+// the oldest part of the buffer. Their stored representation stays in this repository.
+func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (*entities.Batch, error) {
 	database, err := r.conn.DB(ctx)
 
 	if err != nil {
-		return nil, nil, errs.Err(err)
+		return nil, errs.Err(err)
 	}
 
 	cursor, err := database.Collection(r.collectionName).Find(
@@ -142,7 +147,7 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (map[in
 	)
 
 	if err != nil {
-		return nil, nil, errs.Err(err)
+		return nil, errs.Err(err)
 	}
 
 	defer func(cursor *mongo.Cursor, ctx context.Context) {
@@ -154,8 +159,8 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (map[in
 
 	}(cursor, ctx)
 
-	result := make(map[int]*dto.ServiceTraces)
-	invalid := make([]entities.InvalidDoc, 0)
+	result := &entities.Batch{Traces: make(map[int]*traceEntities.ServiceTraces)}
+	invalid := make([]invalidDoc, 0)
 	read := 0
 
 	// The size as well as the count: the batch is held several times over until its insert.
@@ -180,21 +185,21 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (map[in
 		parsed, reason := readBufferDoc(doc)
 
 		if reason != "" {
-			invalid = append(invalid, entities.InvalidDoc{Doc: doc, Reason: reason})
+			invalid = append(invalid, invalidDoc{Doc: doc, Reason: reason})
 
 			continue
 		}
 
 		serviceId := parsed.serviceId
 
-		if result[serviceId] == nil {
-			result[serviceId] = &dto.ServiceTraces{}
+		if result.Traces[serviceId] == nil {
+			result.Traces[serviceId] = &traceEntities.ServiceTraces{}
 		}
 
 		data, err := readData(cursor.Current, doc)
 
 		if err != nil {
-			invalid = append(invalid, entities.InvalidDoc{Doc: doc, Reason: "dt cannot be written as JSON"})
+			invalid = append(invalid, invalidDoc{Doc: doc, Reason: "dt cannot be written as JSON"})
 
 			continue
 		}
@@ -202,15 +207,15 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (map[in
 		if parsed.op == "c" {
 			trace := creatingFromDoc(doc, parsed.traceId, data)
 
-			result[serviceId].AddCreating(trace)
+			result.Traces[serviceId].AddCreating(trace)
 
-			result[serviceId].AddId(parsed.traceId, parsed.id)
+			result.AddId(serviceId, parsed.traceId, parsed.id.Hex())
 		} else {
-			trace := &dto.TraceUpdating{
+			trace := &traceEntities.TraceUpdating{
 				TraceId:        parsed.traceId,
 				Status:         asString(doc["st"]),
 				Data:           data,
-				ParentLoggedAt: doc["plat"],
+				ParentLoggedAt: asLoggedAtString(doc["plat"]),
 			}
 
 			if tgs, ok := doc["tgs"]; ok {
@@ -233,22 +238,32 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (map[in
 				trace.Cpu = &cpuFloat
 			}
 
-			result[serviceId].AddUpdating(trace)
+			result.Traces[serviceId].AddUpdating(trace)
 
-			result[serviceId].AddId(parsed.traceId, parsed.id)
+			result.AddId(serviceId, parsed.traceId, parsed.id.Hex())
 		}
 	}
 
 	if err := cursor.Err(); err != nil {
-		return nil, nil, errs.Err(err)
+		return nil, errs.Err(err)
 	}
 
-	return result, invalid, nil
+	if err := r.moveToInvalid(ctx, invalid); err != nil {
+		slog.Error(errs.Err(err).Error())
+	}
+
+	return result, nil
 }
 
-func (r *MongoBufferRepository) DeleteByIds(ctx context.Context, ids []primitive.ObjectID) (int64, error) {
+func (r *MongoBufferRepository) DeleteByIds(ctx context.Context, ids []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
+	}
+
+	objectIds, err := parseIds(ids)
+
+	if err != nil {
+		return 0, errs.Err(err)
 	}
 
 	database, err := r.conn.DB(ctx)
@@ -257,7 +272,7 @@ func (r *MongoBufferRepository) DeleteByIds(ctx context.Context, ids []primitive
 		return 0, errs.Err(err)
 	}
 
-	many, err := database.Collection(r.collectionName).DeleteMany(ctx, bson.M{"_id": bson.M{"$in": ids}})
+	many, err := database.Collection(r.collectionName).DeleteMany(ctx, bson.M{"_id": bson.M{"$in": objectIds}})
 
 	if err != nil {
 		return 0, errs.Err(err)
@@ -268,9 +283,15 @@ func (r *MongoBufferRepository) DeleteByIds(ctx context.Context, ids []primitive
 
 // MarkFailed increments the save-attempt counter for the given buffer documents
 // and moves to the invalid-buffer collection those that reached maxAttempts.
-func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.ObjectID, maxAttempts int) error {
+func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []string, maxAttempts int) error {
 	if len(ids) == 0 {
 		return nil
+	}
+
+	objectIds, err := parseIds(ids)
+
+	if err != nil {
+		return errs.Err(err)
 	}
 
 	database, err := r.conn.DB(ctx)
@@ -281,7 +302,7 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.
 
 	_, err = database.Collection(r.collectionName).UpdateMany(
 		ctx,
-		bson.M{"_id": bson.M{"$in": ids}},
+		bson.M{"_id": bson.M{"$in": objectIds}},
 		bson.M{"$inc": bson.M{"att": 1}},
 	)
 
@@ -292,7 +313,7 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.
 	cursor, err := database.Collection(r.collectionName).Find(
 		ctx,
 		bson.M{
-			"_id": bson.M{"$in": ids},
+			"_id": bson.M{"$in": objectIds},
 			"att": bson.M{"$gte": maxAttempts},
 		},
 	)
@@ -307,7 +328,7 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.
 		}
 	}(cursor, ctx)
 
-	invalid := make([]entities.InvalidDoc, 0)
+	invalid := make([]invalidDoc, 0)
 
 	for cursor.Next(ctx) {
 		var doc bson.M
@@ -319,14 +340,14 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.
 		}
 
 		// The document's own count, which can be past the threshold: a pass whose
-		// MoveToInvalid failed still incremented it on the way here.
+		// moveToInvalid failed still incremented it on the way here.
 		attempts, ok := asInt(doc["att"])
 
 		if !ok {
 			attempts = maxAttempts
 		}
 
-		invalid = append(invalid, entities.InvalidDoc{
+		invalid = append(invalid, invalidDoc{
 			Doc:    doc,
 			Reason: fmt.Sprintf("save failed %d times", attempts),
 		})
@@ -336,10 +357,10 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.
 		return errs.Err(err)
 	}
 
-	return r.MoveToInvalid(ctx, invalid)
+	return r.moveToInvalid(ctx, invalid)
 }
 
-// MoveToInvalid writes the given documents to the invalid-buffer collection, each stamped
+// moveToInvalid writes the given documents to the invalid-buffer collection, each stamped
 // with the time and the reason, and removes them from the buffer.
 //
 // Inserted before deleted, and deliberately in that order: a failure in between leaves a
@@ -353,7 +374,7 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []primitive.
 //
 // The documents handed in are stamped in place, `_id` among them, so this consumes the
 // slice rather than reading it: calling it twice with the same one moves nothing.
-func (r *MongoBufferRepository) MoveToInvalid(ctx context.Context, docs []entities.InvalidDoc) error {
+func (r *MongoBufferRepository) moveToInvalid(ctx context.Context, docs []invalidDoc) error {
 	if len(docs) == 0 {
 		return nil
 	}
@@ -364,11 +385,11 @@ func (r *MongoBufferRepository) MoveToInvalid(ctx context.Context, docs []entiti
 		return errs.Err(err)
 	}
 
-	invalidAt := datetime_helper.Now()
+	invalidAt := primitive.NewDateTimeFromTime(time.Now().UTC())
 
 	invalidDocs := make([]interface{}, 0, len(docs))
 	ids := make([]interface{}, 0, len(docs))
-	accepted := make([]entities.InvalidDoc, 0, len(docs))
+	accepted := make([]invalidDoc, 0, len(docs))
 	reasons := make(map[string]int, len(docs))
 
 	for _, item := range docs {
@@ -444,7 +465,7 @@ func (r *MongoBufferRepository) MoveToInvalid(ctx context.Context, docs []entiti
 	return nil
 }
 
-func (r *MongoBufferRepository) makeCreatingTraceDoc(serviceId int, trace dto.TraceCreating) bson.M {
+func (r *MongoBufferRepository) makeCreatingTraceDoc(serviceId int, trace traceEntities.TraceCreating) bson.M {
 	doc := bson.M{
 		"op":  "c",
 		"sid": serviceId,
@@ -454,7 +475,7 @@ func (r *MongoBufferRepository) makeCreatingTraceDoc(serviceId int, trace dto.Tr
 		"tgs": trace.Tags,
 		"dj":  string(trace.Data.Raw),
 		"lat": trace.LoggedAt,
-		"cat": datetime_helper.Now(),
+		"cat": primitive.NewDateTimeFromTime(time.Now().UTC()),
 	}
 
 	if trace.ParentTraceId != nil {
@@ -484,7 +505,7 @@ func (r *MongoBufferRepository) makeCreatingTraceDoc(serviceId int, trace dto.Tr
 	return doc
 }
 
-func (r *MongoBufferRepository) makeUpdatingTraceDoc(serviceId int, trace dto.TraceUpdating) bson.M {
+func (r *MongoBufferRepository) makeUpdatingTraceDoc(serviceId int, trace traceEntities.TraceUpdating) bson.M {
 	doc := bson.M{
 		"op":   "u",
 		"sid":  serviceId,
@@ -492,7 +513,7 @@ func (r *MongoBufferRepository) makeUpdatingTraceDoc(serviceId int, trace dto.Tr
 		"st":   trace.Status,
 		"dj":   string(trace.Data.Raw),
 		"plat": trace.ParentLoggedAt,
-		"cat":  datetime_helper.Now(),
+		"cat":  primitive.NewDateTimeFromTime(time.Now().UTC()),
 	}
 
 	if trace.Tags != nil {
@@ -516,24 +537,24 @@ func (r *MongoBufferRepository) makeUpdatingTraceDoc(serviceId int, trace dto.Tr
 
 // readData takes `dj`, the JSON as it arrived, and turns the BSON `dt` of a document
 // written by an earlier version into the same JSON.
-func readData(raw bson.Raw, doc bson.M) (dto.Data, error) {
+func readData(raw bson.Raw, doc bson.M) (traceEntities.Data, error) {
 	if dj, ok := doc["dj"].(string); ok {
-		return dto.Data{Raw: json.RawMessage(dj)}, nil
+		return traceEntities.Data{Raw: json.RawMessage(dj)}, nil
 	}
 
-	value := bson_helper.OrderedValue(raw, "dt", doc["dt"])
+	value := orderedValue(raw, "dt", doc["dt"])
 
 	if value == nil {
-		return dto.Data{}, nil
+		return traceEntities.Data{}, nil
 	}
 
-	encoded, err := json_helper.Marshal(value)
+	encoded, err := marshalBSONJSON(value)
 
 	if err != nil {
-		return dto.Data{}, err
+		return traceEntities.Data{}, err
 	}
 
-	return dto.Data{Raw: encoded}, nil
+	return traceEntities.Data{Raw: encoded}, nil
 }
 
 // readBufferDoc pulls out the fields the transporter cannot work without, and says why it
@@ -560,7 +581,7 @@ func readBufferDoc(doc bson.M) (bufferDoc, string) {
 	}
 
 	if op != "c" && op != "u" {
-		// A label, not the value: the reason is a map key in MoveToInvalid's log line, and
+		// A label, not the value: the reason is a map key in moveToInvalid's log line, and
 		// the value is on the document that gets written anyway.
 		return bufferDoc{}, "unknown op"
 	}
@@ -597,27 +618,27 @@ func readBufferDoc(doc bson.M) (bufferDoc, string) {
 // takes it, which is the one hole left in "everything leaves the buffer". MongoDB gives
 // every document an _id, so reaching that is close to impossible — but it is not nothing,
 // and it is better written down than discovered.
-func undecodableDoc(raw bson.Raw, decodeErr error) (entities.InvalidDoc, bool) {
+func undecodableDoc(raw bson.Raw, decodeErr error) (invalidDoc, bool) {
 	value, err := raw.LookupErr("_id")
 
 	if err != nil {
-		return entities.InvalidDoc{}, false
+		return invalidDoc{}, false
 	}
 
 	// Decoded from a copy for the same reason the document is: a binary _id would
 	// otherwise be handed back as a slice into cursor.Current, and this id outlives the
-	// loop — MoveToInvalid both stores it and deletes by it.
+	// loop — moveToInvalid both stores it and deletes by it.
 	idValue := bson.RawValue{Type: value.Type, Value: append([]byte(nil), value.Value...)}
 
 	var id interface{}
 
 	if err := idValue.Unmarshal(&id); err != nil {
-		return entities.InvalidDoc{}, false
+		return invalidDoc{}, false
 	}
 
 	// Copied, not referenced: cursor.Current is only valid until the next Next(), and the
 	// driver hands those buffers back to a pool. This one outlives the loop — it is
-	// written by MoveToInvalid afterwards — so by then the bytes could be anything.
+	// written by moveToInvalid afterwards — so by then the bytes could be anything.
 	//
 	// Binary rather than bson.Raw: the driver encodes a Raw as a nested document, which
 	// would both re-parse bytes that already failed to parse and store a second _id.
@@ -627,7 +648,7 @@ func undecodableDoc(raw bson.Raw, decodeErr error) (entities.InvalidDoc, bool) {
 		kept = kept[:maxKeptRawBytes]
 	}
 
-	return entities.InvalidDoc{
+	return invalidDoc{
 		Doc: bson.M{
 			"_id":    id,
 			"raw":    primitive.Binary{Data: append([]byte(nil), kept...)},
@@ -674,8 +695,8 @@ func failedIndexes(err error) (map[int]bool, bool) {
 // width from the value, so a service id is int32 today and int64 the day one gets large
 // enough — a single assertion would work until exactly then.
 // creatingFromDoc reads a create back from its buffer document.
-func creatingFromDoc(doc bson.M, traceId string, data dto.Data) *dto.TraceCreating {
-	trace := &dto.TraceCreating{
+func creatingFromDoc(doc bson.M, traceId string, data traceEntities.Data) *traceEntities.TraceCreating {
+	trace := &traceEntities.TraceCreating{
 		TraceId:  traceId,
 		Type:     asString(doc["tp"]),
 		Status:   asString(doc["st"]),
@@ -756,15 +777,27 @@ func asInterfaces(value interface{}) []interface{} {
 		return []interface{}{}
 	}
 
-	if items, ok := value.([]interface{}); ok {
+	encoded, err := marshalBSONJSON(value)
+
+	if err != nil {
+		slog.Error(errs.Err(err).Error())
+
+		return []interface{}{}
+	}
+
+	var decoded interface{}
+
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		slog.Error(errs.Err(err).Error())
+
+		return []interface{}{}
+	}
+
+	if items, ok := decoded.([]interface{}); ok {
 		return items
 	}
 
-	if items, ok := value.(primitive.A); ok {
-		return []interface{}(items)
-	}
-
-	return []interface{}{value}
+	return []interface{}{decoded}
 }
 
 func asFloat64(value interface{}) float64 {
@@ -820,4 +853,20 @@ func float64Pow10(exp int) float64 {
 	}
 
 	return result
+}
+
+func parseIds(ids []string) ([]primitive.ObjectID, error) {
+	result := make([]primitive.ObjectID, 0, len(ids))
+
+	for _, id := range ids {
+		objectId, err := primitive.ObjectIDFromHex(id)
+
+		if err != nil {
+			return nil, fmt.Errorf("invalid buffer id %q: %w", id, err)
+		}
+
+		result = append(result, objectId)
+	}
+
+	return result, nil
 }

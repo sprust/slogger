@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"slogger/internal/dto"
+	traceEntities "slogger/internal/modules/trace/entities"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -102,7 +102,7 @@ func TestUndecodableDocCopiesTheCursorBytes(t *testing.T) {
 	}
 
 	if got.Reason != "decode failed" {
-		// A fixed label: the reason is a map key in MoveToInvalid's log line, so the error
+		// A fixed label: the reason is a map key in moveToInvalid's log line, so the error
 		// text belongs beside it, not in it.
 		t.Fatalf("Reason = %q, want %q", got.Reason, "decode failed")
 	}
@@ -227,11 +227,11 @@ func TestUndecodableDocCapsWhatItKeeps(t *testing.T) {
 
 // The data goes into the buffer as the bytes the client sent, under dj and nowhere else.
 func TestABufferDocKeepsTheDataAsItArrived(t *testing.T) {
-	data := dto.Data{Raw: json.RawMessage(`{"sql":"select 1","connection":"mysql","id":9007199254740993,"amount":500.0}`)}
+	data := traceEntities.Data{Raw: json.RawMessage(`{"sql":"select 1","connection":"mysql","id":9007199254740993,"amount":500.0}`)}
 
 	docs := map[string]bson.M{
-		"creating": NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeCreatingTraceDoc(7, dto.TraceCreating{TraceId: "trace-1", Data: data}),
-		"updating": NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeUpdatingTraceDoc(7, dto.TraceUpdating{TraceId: "trace-1", Data: data}),
+		"creating": NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeCreatingTraceDoc(7, traceEntities.TraceCreating{TraceId: "trace-1", Data: data}),
+		"updating": NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeUpdatingTraceDoc(7, traceEntities.TraceUpdating{TraceId: "trace-1", Data: data}),
 	}
 
 	for name, doc := range docs {
@@ -270,7 +270,7 @@ func TestADocOfTheEarlierFormatReadsAsTheSameJson(t *testing.T) {
 
 func TestNoDataReadsAsNull(t *testing.T) {
 	docs := map[string]bson.M{
-		"new format, not sent":     NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeUpdatingTraceDoc(7, dto.TraceUpdating{TraceId: "trace-1"}),
+		"new format, not sent":     NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeUpdatingTraceDoc(7, traceEntities.TraceUpdating{TraceId: "trace-1"}),
 		"earlier format, null":     {"op": "u", "dt": nil},
 		"earlier format, not sent": {"op": "u"},
 	}
@@ -285,7 +285,7 @@ func TestNoDataReadsAsNull(t *testing.T) {
 }
 
 // readStored passes a doc through BSON, as MongoDB would store it, and reads its data back.
-func readStored(t *testing.T, doc bson.M) dto.Data {
+func readStored(t *testing.T, doc bson.M) traceEntities.Data {
 	t.Helper()
 
 	raw, err := bson.Marshal(doc)
@@ -315,20 +315,20 @@ func TestACreateKeepsIsPAndPidThroughTheBuffer(t *testing.T) {
 	isParent := false
 	pid := uint32(4194304)
 
-	read := creatingFromStored(t, NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeCreatingTraceDoc(7, dto.TraceCreating{TraceId: "trace-1", IsParent: &isParent, Pid: &pid}))
+	read := creatingFromStored(t, NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeCreatingTraceDoc(7, traceEntities.TraceCreating{TraceId: "trace-1", IsParent: &isParent, Pid: &pid}))
 
 	if read.IsParent == nil || *read.IsParent || read.Pid == nil || *read.Pid != pid {
 		t.Fatalf("isP and pid did not come back: %v, %v", read.IsParent, read.Pid)
 	}
 
-	read = creatingFromStored(t, NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeCreatingTraceDoc(7, dto.TraceCreating{TraceId: "trace-1"}))
+	read = creatingFromStored(t, NewMongoBufferRepository(nil, "buffer", "invalidBuffer").makeCreatingTraceDoc(7, traceEntities.TraceCreating{TraceId: "trace-1"}))
 
 	if read.IsParent != nil || read.Pid != nil {
 		t.Fatalf("a create without isP and pid came back with them: %v, %v", read.IsParent, read.Pid)
 	}
 }
 
-func creatingFromStored(t *testing.T, doc bson.M) *dto.TraceCreating {
+func creatingFromStored(t *testing.T, doc bson.M) *traceEntities.TraceCreating {
 	t.Helper()
 
 	raw, err := bson.Marshal(doc)
@@ -343,5 +343,41 @@ func creatingFromStored(t *testing.T, doc bson.M) *dto.TraceCreating {
 		t.Fatalf("bson.Unmarshal: %v", err)
 	}
 
-	return creatingFromDoc(decoded, "trace-1", dto.Data{})
+	return creatingFromDoc(decoded, "trace-1", traceEntities.Data{})
+}
+
+func TestBufferIdsRoundTripAndRejectMalformedValues(t *testing.T) {
+	id := primitive.NewObjectID()
+	ids, err := parseIds([]string{id.Hex()})
+
+	if err != nil || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("id did not round trip: %v, %v", ids, err)
+	}
+
+	for _, invalid := range []string{"", "invalid", "00000000000000000000000g"} {
+		if ids, err := parseIds([]string{id.Hex(), invalid}); err == nil || ids != nil {
+			t.Fatalf("accepted a partial id list containing %q", invalid)
+		}
+	}
+}
+
+func TestNestedTagsLeaveTheRepositoryAsPlainValues(t *testing.T) {
+	id := primitive.NewObjectID()
+	tags := asInterfaces(bson.A{"tag", bson.M{"nested": bson.A{id, bson.M{"count": int32(2)}}}})
+
+	nested, ok := tags[1].(map[string]interface{})
+
+	if !ok {
+		t.Fatalf("stored document leaked into tags: %T", tags[1])
+	}
+
+	values, ok := nested["nested"].([]interface{})
+
+	if !ok || values[0] != id.Hex() {
+		t.Fatalf("stored array or id leaked into tags: %#v", nested)
+	}
+
+	if count := values[1].(map[string]interface{})["count"]; count != float64(2) {
+		t.Fatalf("unexpected normalized count: %#v", count)
+	}
 }

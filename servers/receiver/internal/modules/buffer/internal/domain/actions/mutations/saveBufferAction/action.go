@@ -2,11 +2,10 @@ package saveBufferAction
 
 import (
 	"context"
-	"encoding/json"
-	"slogger/internal/dto"
 	"slogger/internal/modules/buffer/internal/deps"
 	"slogger/internal/modules/buffer/internal/errors"
 	"slogger/internal/modules/buffer/internal/repository"
+	traceEntities "slogger/internal/modules/trace/entities"
 	"slogger/pkg/foundation/errs"
 	"sync"
 )
@@ -34,37 +33,18 @@ func New(repository repository.BufferRepository) *Action {
 	}
 }
 
-func (a *Action) Handle(ctx context.Context, serviceId int, traces *dto.TracesMessage) errors.Error {
-	if traces.Creating != "" {
-		var creating []dto.TraceCreating
-
-		err := json.Unmarshal([]byte(traces.Creating), &creating)
-
-		if err != nil {
-			return errors.Internal(errs.Err(err))
-		}
-
-		err = a.repository.InsertCreatingTraces(ctx, serviceId, creating)
-
-		if err != nil {
-			return errors.Internal(errs.Err(err))
-		}
+func (a *Action) Handle(
+	ctx context.Context,
+	serviceId int,
+	creating []traceEntities.TraceCreating,
+	updating []traceEntities.TraceUpdating,
+) errors.Error {
+	if err := a.repository.InsertCreatingTraces(ctx, serviceId, creating); err != nil {
+		return errors.Internal(errs.Err(err))
 	}
 
-	if traces.Updating != "" {
-		var updating []dto.TraceUpdating
-
-		err := json.Unmarshal([]byte(traces.Updating), &updating)
-
-		if err != nil {
-			return errors.Internal(errs.Err(err))
-		}
-
-		err = a.repository.InsertUpdatingTraces(ctx, serviceId, updating)
-
-		if err != nil {
-			return errors.Internal(errs.Err(err))
-		}
+	if err := a.repository.InsertUpdatingTraces(ctx, serviceId, updating); err != nil {
+		return errors.Internal(errs.Err(err))
 	}
 
 	return nil

@@ -4,20 +4,14 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
-
-func Now() primitive.DateTime {
-	return primitive.NewDateTimeFromTime(time.Now().UTC())
-}
 
 // ConvertLoggedAt reads a trace's logged-at moment in UTC, at the microsecond precision
 // of the traces table. The precision is part of the trace's key there: a create and its
 // update meet only if both round the same moment the same way.
 func ConvertLoggedAt(loggedAt interface{}) time.Time {
-	if loggedAtDt, ok := loggedAt.(primitive.DateTime); ok {
-		return loggedAtDt.Time().UTC().Truncate(time.Microsecond)
+	if loggedAtTime, ok := loggedAt.(time.Time); ok {
+		return loggedAtTime.UTC().Truncate(time.Microsecond)
 	}
 
 	loggedAtString, ok := loggedAt.(string)

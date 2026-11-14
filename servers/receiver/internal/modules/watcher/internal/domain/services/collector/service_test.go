@@ -248,8 +248,8 @@ func TestADurationRunningPastNowIsClamped(t *testing.T) {
 
 	for _, watcherBuckets := range buckets {
 		for _, bucket := range watcherBuckets {
-			if bucket.At.Time().After(time.Now().UTC().Add(time.Second)) {
-				t.Fatalf("a bucket was made in the future: %v", bucket.At.Time())
+			if bucket.At.After(time.Now().UTC().Add(time.Second)) {
+				t.Fatalf("a bucket was made in the future: %v", bucket.At)
 			}
 		}
 	}
@@ -278,8 +278,8 @@ func TestATraceFromTheFutureLandsInTheCurrentBucket(t *testing.T) {
 
 	bucket := onlyBucket(t, service)
 
-	if bucket.At.Time().UTC().After(time.Now().UTC()) {
-		t.Fatalf("the bucket was put in the future: %s", bucket.At.Time())
+	if bucket.At.UTC().After(time.Now().UTC()) {
+		t.Fatalf("the bucket was put in the future: %s", bucket.At)
 	}
 }
 
@@ -369,8 +369,8 @@ func TestAGroupDatesItsSlowestTraceByItsStart(t *testing.T) {
 		t.Fatalf("expected the slowest trace to be named, got %q", bucket.Groups[0].TraceId)
 	}
 
-	if !bucket.Groups[0].TraceLoggedAt.Time().Equal(slowStart) {
-		t.Fatalf("expected the slowest trace to be dated by its start, got %v", bucket.Groups[0].TraceLoggedAt.Time())
+	if !bucket.Groups[0].TraceLoggedAt.Equal(slowStart) {
+		t.Fatalf("expected the slowest trace to be dated by its start, got %v", bucket.Groups[0].TraceLoggedAt)
 	}
 }
 
@@ -382,8 +382,8 @@ func TestAGroupWithoutAFinishedTraceHasNoDate(t *testing.T) {
 
 	bucket := onlyBucket(t, service)
 
-	if bucket.Groups[0].TraceLoggedAt != 0 {
-		t.Fatalf("expected no date for a group without a finished trace, got %v", bucket.Groups[0].TraceLoggedAt.Time())
+	if !bucket.Groups[0].TraceLoggedAt.IsZero() {
+		t.Fatalf("expected no date for a group without a finished trace, got %v", bucket.Groups[0].TraceLoggedAt)
 	}
 }
 
@@ -427,7 +427,7 @@ func TestTracesFallIntoTheBucketOfTheirLoggedAt(t *testing.T) {
 	counts := map[int64]int{}
 
 	for _, bucket := range buckets {
-		counts[bucket.At.Time().UTC().Unix()] = bucket.Count
+		counts[bucket.At.UTC().Unix()] = bucket.Count
 	}
 
 	if counts[base.Unix()] != 2 {
@@ -504,7 +504,7 @@ func bucketsByTime(t *testing.T, service *Service) map[int64]watcher_timeline_re
 
 	for _, watcherBuckets := range service.takeBuckets(true) {
 		for _, bucket := range watcherBuckets {
-			byTime[bucket.At.Time().UTC().UnixMilli()] = bucket
+			byTime[bucket.At.UTC().UnixMilli()] = bucket
 		}
 	}
 
@@ -677,8 +677,8 @@ func TestAFlushHandsOverNoMoreThanTheLineHolds(t *testing.T) {
 	oldest := at.Add(time.Duration(total-watcher_timeline_repository.MaxBuckets) * BucketSize)
 
 	for _, bucket := range buckets {
-		if bucket.At.Time().UTC().Before(oldest) {
-			t.Fatalf("kept a bucket at %s, older than %s", bucket.At.Time().UTC(), oldest)
+		if bucket.At.UTC().Before(oldest) {
+			t.Fatalf("kept a bucket at %s, older than %s", bucket.At.UTC(), oldest)
 		}
 	}
 }

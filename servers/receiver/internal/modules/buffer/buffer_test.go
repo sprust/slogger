@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"slogger/internal/dto"
 	"slogger/internal/modules/buffer"
 	bufferErrors "slogger/internal/modules/buffer/internal/errors"
 )
@@ -13,14 +12,9 @@ func TestEmptyOperationsReturnNilThroughErrorInterface(t *testing.T) {
 	service := buffer.Get()
 	ctx := context.Background()
 
-	var err error = service.Save(ctx, 1, &dto.TracesMessage{Creating: "[]", Updating: "[]"})
+	var err error = service.Save(ctx, 1, nil, nil)
 	if err != nil {
 		t.Fatalf("empty save returned a non-nil error: %v", err)
-	}
-
-	err = service.MoveToInvalid(ctx, nil)
-	if err != nil {
-		t.Fatalf("empty move returned a non-nil error: %v", err)
 	}
 
 	err = service.MarkFailed(ctx, nil, 5)
@@ -32,22 +26,6 @@ func TestEmptyOperationsReturnNilThroughErrorInterface(t *testing.T) {
 	err = deleteErr
 	if count != 0 || err != nil {
 		t.Fatalf("empty delete returned %d, %v", count, err)
-	}
-}
-
-func TestMalformedMessagesReturnInternalErrors(t *testing.T) {
-	for _, message := range []*dto.TracesMessage{
-		{Creating: "{"},
-		{Updating: "{"},
-	} {
-		err := buffer.Get().Save(context.Background(), 1, message)
-		if err == nil {
-			t.Fatal("malformed message accepted")
-		}
-
-		if err.GetInternalError() == nil {
-			t.Fatal("internal error was lost")
-		}
 	}
 }
 

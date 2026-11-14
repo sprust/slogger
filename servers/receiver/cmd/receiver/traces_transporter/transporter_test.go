@@ -3,11 +3,9 @@ package traces_transporter
 import (
 	"context"
 	"slices"
-	"slogger/internal/dto"
+	bufferEntities "slogger/internal/modules/buffer/entities"
 	"testing"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // The flag is the only thing that gets the loop in Run to come out, and coming out is
@@ -28,22 +26,22 @@ func TestStopLeavesTheClosingFlagRaised(t *testing.T) {
 }
 
 func TestSplitIdsSendsFailedTracesBack(t *testing.T) {
-	batch := map[int]*dto.ServiceTraces{1: {}}
-	batch[1].AddId("saved", primitive.ObjectID{1})
-	batch[1].AddId("failed", primitive.ObjectID{2})
-	batch[1].AddId("failed", primitive.ObjectID{3})
+	batch := &bufferEntities.Batch{}
+	batch.AddId(1, "saved", "record-1")
+	batch.AddId(1, "failed", "record-2")
+	batch.AddId(1, "failed", "record-3")
 
 	saved, failed := splitIds(batch, map[int]map[string]bool{1: {"failed": true}}, false)
 
-	if len(saved) != 1 || saved[0] != (primitive.ObjectID{1}) || len(failed) != 2 {
+	if len(saved) != 1 || saved[0] != ("record-1") || len(failed) != 2 {
 		t.Fatalf("unexpected split %v / %v", saved, failed)
 	}
 }
 
 func TestSplitIdsSendsTheWholeBatchBackWhenItFailed(t *testing.T) {
-	batch := map[int]*dto.ServiceTraces{1: {}}
-	batch[1].AddId("a", primitive.ObjectID{1})
-	batch[1].AddId("b", primitive.ObjectID{2})
+	batch := &bufferEntities.Batch{}
+	batch.AddId(1, "a", "record-1")
+	batch.AddId(1, "b", "record-2")
 
 	saved, failed := splitIds(batch, nil, true)
 
@@ -128,5 +126,20 @@ func TestRunWithCancelledContextReturnsWithoutReadingBuffer(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("transporter did not finish after cancellation")
+	}
+}
+
+func TestSplitIdsKeepsServicesAndDuplicateRecordsSeparate(t *testing.T) {
+	batch := &bufferEntities.Batch{}
+	batch.AddId(1, "shared-trace", "first-create")
+	batch.AddId(1, "shared-trace", "second-create")
+	batch.AddId(1, "shared-trace", "update")
+	batch.AddId(2, "shared-trace", "other-service")
+
+	saved, failed := splitIds(batch, map[int]map[string]bool{1: {"shared-trace": true}}, false)
+
+	if !slices.Equal(saved, []string{"other-service"}) ||
+		!slices.Equal(failed, []string{"first-create", "second-create", "update"}) {
+		t.Fatalf("unexpected record split: %v / %v", saved, failed)
 	}
 }

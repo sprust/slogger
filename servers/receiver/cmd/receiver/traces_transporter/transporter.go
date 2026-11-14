@@ -3,16 +3,14 @@ package traces_transporter
 import (
 	"context"
 	"log/slog"
-	"slogger/internal/dto"
 	"slogger/internal/modules/buffer"
+	bufferEntities "slogger/internal/modules/buffer/entities"
 	"slogger/internal/modules/trace"
 	"slogger/internal/modules/trace_metric"
 	"slogger/internal/modules/watcher"
 	"slogger/pkg/foundation/errs"
 	"sync/atomic"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 const maxSaveAttempts = 5
@@ -85,7 +83,7 @@ func (s *Transporter) Run(ctx context.Context) error {
 	// The context as well as the flag: a shutdown cancels it first, and the flush below
 	// is the point of getting out of here at all.
 	for !s.closing.Load() && ctx.Err() == nil {
-		serviceTracesMap, invalidDocs, bufferErr := s.buffer.FindForTransporter(ctx)
+		batch, bufferErr := s.buffer.FindForTransporter(ctx)
 
 		if bufferErr != nil {
 			slog.Error("Failed to find traces for transporter: " + bufferErr.Error())
@@ -95,22 +93,13 @@ func (s *Transporter) Run(ctx context.Context) error {
 			continue
 		}
 
-		// Moved out first, and not through the attempt counter: retrying will not make a
-		// document readable, and until it is gone it is among the oldest in the buffer and
-		// takes a place in every batch this reads.
-		if len(invalidDocs) > 0 {
-			if err := s.buffer.MoveToInvalid(ctx, invalidDocs); err != nil {
-				slog.Error(errs.Err(err).Error())
-			}
-		}
-
-		if len(serviceTracesMap) == 0 {
+		if len(batch.Traces) == 0 {
 			time.Sleep(1 * time.Second)
 
 			continue
 		}
 
-		result, err := s.trace.Save(batchCtx, serviceTracesMap)
+		result, err := s.trace.Save(batchCtx, batch.Traces)
 
 		if err != nil {
 			slog.Error("Failed to save traces: " + err.Error())
@@ -125,7 +114,7 @@ func (s *Transporter) Run(ctx context.Context) error {
 			go s.totalHandledBufferCount.Add(uint64(result.Saved))
 		}
 
-		savedIds, failedIds := splitIds(serviceTracesMap, result.Failed, err != nil)
+		savedIds, failedIds := splitIds(batch, result.Failed, err != nil)
 
 		if len(savedIds) > 0 {
 			deletedCount, err := s.buffer.DeleteByIds(batchCtx, savedIds)
@@ -198,19 +187,19 @@ func (s *Transporter) flushCounters() {
 // those to be tried again: all of them when the batch as a whole failed, otherwise the
 // documents of the traces that could not be merged.
 func splitIds(
-	batch map[int]*dto.ServiceTraces,
+	batch *bufferEntities.Batch,
 	failedTraces map[int]map[string]bool,
 	batchFailed bool,
-) ([]primitive.ObjectID, []primitive.ObjectID) {
-	savedIds := make([]primitive.ObjectID, 0)
-	failedIds := make([]primitive.ObjectID, 0)
+) ([]string, []string) {
+	savedIds := make([]string, 0)
+	failedIds := make([]string, 0)
 
-	for serviceId, traces := range batch {
-		for traceId, trace := range traces.Items() {
+	for serviceId, traces := range batch.Ids {
+		for traceId, ids := range traces {
 			if batchFailed || failedTraces[serviceId][traceId] {
-				failedIds = append(failedIds, trace.Ids...)
+				failedIds = append(failedIds, ids...)
 			} else {
-				savedIds = append(savedIds, trace.Ids...)
+				savedIds = append(savedIds, ids...)
 			}
 		}
 	}

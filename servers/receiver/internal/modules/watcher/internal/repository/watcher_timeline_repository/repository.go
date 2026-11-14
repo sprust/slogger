@@ -29,6 +29,32 @@ const MaxBuckets = 720
 // TraceLoggedAt is left out of the document for a group whose traces have not finished:
 // there is no slowest trace to date yet.
 type Group struct {
+	ServiceId     int
+	Type          string
+	Tags          []string
+	Count         int
+	DurCount      int
+	DurSum        float64
+	DurMax        float64
+	TraceId       string
+	TraceLoggedAt time.Time
+}
+
+// Bucket is 15 seconds of one watcher's line.
+//
+// Count is traces started; DurCount is those of them whose duration is already known.
+// They are separate because an average over Count would be diluted by every trace still
+// running.
+type Bucket struct {
+	At       time.Time
+	Count    int
+	DurCount int
+	DurSum   float64
+	DurMax   float64
+	Groups   []Group
+}
+
+type groupDocument struct {
 	ServiceId     int                `bson:"sid"`
 	Type          string             `bson:"tp"`
 	Tags          []string           `bson:"tgs"`
@@ -40,18 +66,13 @@ type Group struct {
 	TraceLoggedAt primitive.DateTime `bson:"tlat,omitempty"`
 }
 
-// Bucket is 15 seconds of one watcher's line.
-//
-// Count is traces started; DurCount is those of them whose duration is already known.
-// They are separate because an average over Count would be diluted by every trace still
-// running.
-type Bucket struct {
+type bucketDocument struct {
 	At       primitive.DateTime `bson:"t"`
 	Count    int                `bson:"c"`
 	DurCount int                `bson:"dc"`
 	DurSum   float64            `bson:"dSum"`
 	DurMax   float64            `bson:"dMax"`
-	Groups   []Group            `bson:"g"`
+	Groups   []groupDocument    `bson:"g"`
 }
 
 type Repository interface {
@@ -107,7 +128,7 @@ func (r *MongoRepository) Push(ctx context.Context, buckets map[int][]Bucket) er
 							// Sorted on the way in, so a late bucket lands in its place
 							// rather than at the end: the panel reads windows off this
 							// array and should not have to sort it.
-							"$each":  watcherBuckets,
+							"$each":  bucketDocuments(watcherBuckets),
 							"$sort":  bson.M{"t": 1},
 							"$slice": -MaxBuckets,
 						},
@@ -129,4 +150,42 @@ func (r *MongoRepository) Push(ctx context.Context, buckets map[int][]Bucket) er
 	}
 
 	return nil
+}
+
+func bucketDocuments(buckets []Bucket) []bucketDocument {
+	documents := make([]bucketDocument, 0, len(buckets))
+
+	for _, bucket := range buckets {
+		groups := make([]groupDocument, 0, len(bucket.Groups))
+
+		for _, group := range bucket.Groups {
+			document := groupDocument{
+				ServiceId: group.ServiceId,
+				Type:      group.Type,
+				Tags:      group.Tags,
+				Count:     group.Count,
+				DurCount:  group.DurCount,
+				DurSum:    group.DurSum,
+				DurMax:    group.DurMax,
+				TraceId:   group.TraceId,
+			}
+
+			if !group.TraceLoggedAt.IsZero() {
+				document.TraceLoggedAt = primitive.NewDateTimeFromTime(group.TraceLoggedAt)
+			}
+
+			groups = append(groups, document)
+		}
+
+		documents = append(documents, bucketDocument{
+			At:       primitive.NewDateTimeFromTime(bucket.At),
+			Count:    bucket.Count,
+			DurCount: bucket.DurCount,
+			DurSum:   bucket.DurSum,
+			DurMax:   bucket.DurMax,
+			Groups:   groups,
+		})
+	}
+
+	return documents
 }

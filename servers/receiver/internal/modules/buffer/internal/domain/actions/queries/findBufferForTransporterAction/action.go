@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"slogger/internal/dto"
 	"slogger/internal/modules/buffer/entities"
 	"slogger/internal/modules/buffer/internal/deps"
 	"slogger/internal/modules/buffer/internal/errors"
@@ -60,12 +59,12 @@ func New(repository repository.BufferRepository, batchSize int) *Action {
 	}
 }
 
-func (a *Action) Handle(ctx context.Context) (map[int]*dto.ServiceTraces, []entities.InvalidDoc, errors.Error) {
-	traces, invalid, err := a.repository.FindMany(ctx, a.batchSize)
+func (a *Action) Handle(ctx context.Context) (*entities.Batch, errors.Error) {
+	batch, err := a.repository.FindMany(ctx, a.batchSize)
 
 	if err != nil {
-		return nil, nil, errors.Internal(err)
+		return nil, errors.Internal(err)
 	}
 
-	return traces, invalid, nil
+	return batch, nil
 }

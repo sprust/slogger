@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 const (
@@ -556,7 +554,7 @@ func (s *Service) takeBuckets(all bool) map[int][]watcher_timeline_repository.Bu
 		}
 
 		slices.SortFunc(buckets, func(a, b watcher_timeline_repository.Bucket) int {
-			return a.At.Time().Compare(b.At.Time())
+			return a.At.Compare(b.At)
 		})
 
 		result[watcherId] = buckets[len(buckets)-watcher_timeline_repository.MaxBuckets:]
@@ -614,14 +612,14 @@ func (b *bucketState) toDocument(at time.Time) watcher_timeline_repository.Bucke
 		}
 
 		if !group.traceLoggedAt.IsZero() {
-			document.TraceLoggedAt = primitive.NewDateTimeFromTime(group.traceLoggedAt)
+			document.TraceLoggedAt = group.traceLoggedAt
 		}
 
 		groups = append(groups, document)
 	}
 
 	return watcher_timeline_repository.Bucket{
-		At:       primitive.NewDateTimeFromTime(at),
+		At:       at,
 		Count:    b.count,
 		DurCount: b.durCount,
 		DurSum:   b.durSum,

@@ -2,7 +2,6 @@ package trace
 
 import (
 	"context"
-	"slogger/internal/dto"
 	"slogger/internal/modules/trace/entities"
 	"slogger/internal/modules/trace/internal/domain/actions/mutations/saveTraceAction"
 	"slogger/internal/modules/trace/internal/errors"
@@ -26,7 +25,7 @@ func Get() *Trace {
 	return instance
 }
 
-func (s *Trace) Save(ctx context.Context, batch map[int]*dto.ServiceTraces) (entities.Result, errors.Error) {
+func (s *Trace) Save(ctx context.Context, batch map[int]*entities.ServiceTraces) (entities.Result, errors.Error) {
 	result, err := s.saveAction.Handle(ctx, batch)
 
 	if err != nil {

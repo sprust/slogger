@@ -1,4 +1,4 @@
-package bson_helper
+package repository
 
 import (
 	"reflect"
@@ -30,10 +30,10 @@ func TestTheStoredOrderIsReadBack(t *testing.T) {
 
 	raw := rawOf(t, bson.M{"dt": stored})
 
-	value, ok := OrderedValue(raw, "dt", nil).(bson.D)
+	value, ok := orderedValue(raw, "dt", nil).(bson.D)
 
 	if !ok {
-		t.Fatalf("expected a document, got %T", OrderedValue(raw, "dt", nil))
+		t.Fatalf("expected a document, got %T", orderedValue(raw, "dt", nil))
 	}
 
 	if !reflect.DeepEqual(value, stored) {
@@ -46,7 +46,7 @@ func TestAMissingFieldFallsBack(t *testing.T) {
 
 	fallback := bson.M{"code": 200}
 
-	if value := OrderedValue(raw, "dt", fallback); !reflect.DeepEqual(value, fallback) {
+	if value := orderedValue(raw, "dt", fallback); !reflect.DeepEqual(value, fallback) {
 		t.Fatalf("expected the fallback, got %v", value)
 	}
 }
@@ -56,14 +56,14 @@ func TestAMissingFieldFallsBack(t *testing.T) {
 func TestANullFieldIsNothing(t *testing.T) {
 	raw := rawOf(t, bson.M{"dt": nil})
 
-	if value := OrderedValue(raw, "dt", bson.M{"code": 200}); value != nil {
+	if value := orderedValue(raw, "dt", bson.M{"code": 200}); value != nil {
 		t.Fatalf("expected nil, got %v", value)
 	}
 }
 
 // The trace does not exist yet, so there are no bytes to read. Reached on every create.
 func TestAnEmptyDocumentFallsBack(t *testing.T) {
-	if value := OrderedValue(nil, "dt", nil); value != nil {
+	if value := orderedValue(nil, "dt", nil); value != nil {
 		t.Fatalf("expected nil, got %v", value)
 	}
 }
@@ -75,7 +75,7 @@ func TestAnArrayKeepsTheOrderOfItsObjects(t *testing.T) {
 
 	raw := rawOf(t, bson.M{"dt": stored})
 
-	if value := OrderedValue(raw, "dt", nil); !reflect.DeepEqual(value, stored) {
+	if value := orderedValue(raw, "dt", nil); !reflect.DeepEqual(value, stored) {
 		t.Fatalf("expected %v, got %v", stored, value)
 	}
 }

@@ -1,4 +1,4 @@
-package bson_helper
+package repository
 
 import (
 	"log/slog"
@@ -6,7 +6,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 )
 
-// OrderedValue reads a field out of the raw document with its field order intact.
+// orderedValue reads a field out of the raw document with its field order intact.
 //
 // A document decoded into a bson.M carries its embedded documents as maps, so reading
 // `dt` that way loses the order it was stored in and hands the next write a random one.
@@ -15,7 +15,7 @@ import (
 // The fallback is what the caller already has from the decoded document — an unordered
 // copy of the same value. Nothing is dropped when the raw bytes cannot be read; the field
 // is only as good as it was before this existed.
-func OrderedValue(raw bson.Raw, key string, fallback interface{}) interface{} {
+func orderedValue(raw bson.Raw, key string, fallback interface{}) interface{} {
 	value, err := raw.LookupErr(key)
 
 	if err != nil {

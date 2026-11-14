@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"slogger/internal/dto"
 	"slogger/internal/modules/trace/entities"
 	"slogger/internal/modules/trace/internal/repository/pending_trace_repository"
 	"testing"
@@ -22,10 +21,10 @@ func float(value float64) *float64 {
 	return &value
 }
 
-func data(t *testing.T, raw string) dto.Data {
+func data(t *testing.T, raw string) entities.Data {
 	t.Helper()
 
-	var value dto.Data
+	var value entities.Data
 
 	if err := json.Unmarshal([]byte(raw), &value); err != nil {
 		t.Fatal(err)
@@ -34,10 +33,10 @@ func data(t *testing.T, raw string) dto.Data {
 	return value
 }
 
-func creating(t *testing.T) *dto.TraceCreating {
+func creating(t *testing.T) *entities.TraceCreating {
 	parent := "parent-1"
 
-	return &dto.TraceCreating{
+	return &entities.TraceCreating{
 		TraceId:       "trace-1",
 		ParentTraceId: &parent,
 		Type:          "request",
@@ -49,8 +48,8 @@ func creating(t *testing.T) *dto.TraceCreating {
 	}
 }
 
-func updating(t *testing.T) *dto.TraceUpdating {
-	return &dto.TraceUpdating{
+func updating(t *testing.T) *entities.TraceUpdating {
+	return &entities.TraceUpdating{
 		TraceId:        "trace-1",
 		Status:         "success",
 		Data:           data(t, `{"code":200}`),
@@ -78,7 +77,7 @@ func storedFrom(row entities.Row) *entities.StoredTrace {
 }
 
 func TestCreateAndUpdateInOneBatch(t *testing.T) {
-	merged := mergeTrace(1, "trace-1", &dto.Traces{Creating: creating(t), Updating: updating(t)}, nil, loggedAt, firstAt)
+	merged := mergeTrace(1, "trace-1", &entities.Traces{Creating: creating(t), Updating: updating(t)}, nil, loggedAt, firstAt)
 
 	row := merged.row
 
@@ -108,13 +107,13 @@ func TestCreateAndUpdateInOneBatch(t *testing.T) {
 }
 
 func TestUpdateBeforeCreate(t *testing.T) {
-	first := mergeTrace(1, "trace-1", &dto.Traces{Updating: updating(t)}, nil, loggedAt, firstAt)
+	first := mergeTrace(1, "trace-1", &entities.Traces{Updating: updating(t)}, nil, loggedAt, firstAt)
 
 	if first.row.Type != unknownTraceType || first.countsAsNew || first.newDuration != nil {
 		t.Fatalf("an update alone was counted: %+v", first)
 	}
 
-	second := mergeTrace(1, "trace-1", &dto.Traces{Creating: creating(t)}, storedFrom(first.row), loggedAt, secondAt)
+	second := mergeTrace(1, "trace-1", &entities.Traces{Creating: creating(t)}, storedFrom(first.row), loggedAt, secondAt)
 
 	row := second.row
 
@@ -140,9 +139,9 @@ func TestUpdateBeforeCreate(t *testing.T) {
 }
 
 func TestRepeatedCreateChangesNothing(t *testing.T) {
-	first := mergeTrace(1, "trace-1", &dto.Traces{Creating: creating(t), Updating: updating(t)}, nil, loggedAt, firstAt)
+	first := mergeTrace(1, "trace-1", &entities.Traces{Creating: creating(t), Updating: updating(t)}, nil, loggedAt, firstAt)
 
-	second := mergeTrace(1, "trace-1", &dto.Traces{Creating: creating(t)}, storedFrom(first.row), loggedAt, secondAt)
+	second := mergeTrace(1, "trace-1", &entities.Traces{Creating: creating(t)}, storedFrom(first.row), loggedAt, secondAt)
 
 	if second.row.Status != "success" || *second.row.Duration != 0.2 || second.row.RawData != `{"code":200}` {
 		t.Fatalf("a repeated create overwrote the trace: %+v", second.row)
@@ -154,7 +153,7 @@ func TestRepeatedCreateChangesNothing(t *testing.T) {
 }
 
 func TestCreateWithoutUpdate(t *testing.T) {
-	merged := mergeTrace(1, "trace-1", &dto.Traces{Creating: creating(t)}, nil, loggedAt, firstAt)
+	merged := mergeTrace(1, "trace-1", &entities.Traces{Creating: creating(t)}, nil, loggedAt, firstAt)
 
 	if merged.row.Status != "started" || merged.row.Duration != nil {
 		t.Fatalf("unexpected row %+v", merged.row)
@@ -169,7 +168,7 @@ func TestDataThatIsNotAnObjectStaysOutOfTheJsonColumn(t *testing.T) {
 	trace := creating(t)
 	trace.Data = data(t, `[1,2]`)
 
-	merged := mergeTrace(1, "trace-1", &dto.Traces{Creating: trace}, nil, loggedAt, firstAt)
+	merged := mergeTrace(1, "trace-1", &entities.Traces{Creating: trace}, nil, loggedAt, firstAt)
 
 	if string(merged.row.Data) != `{}` || merged.row.RawData != `[1,2]` {
 		t.Fatalf("unexpected data %s / %s", merged.row.Data, merged.row.RawData)
@@ -223,8 +222,8 @@ func (p *fakePending) Apply(_ context.Context, save []pending_trace_repository.P
 	return p.applyErr
 }
 
-func batch(serviceId int, creating *dto.TraceCreating, updating *dto.TraceUpdating) map[int]*dto.ServiceTraces {
-	traces := &dto.ServiceTraces{}
+func batch(serviceId int, creating *entities.TraceCreating, updating *entities.TraceUpdating) map[int]*entities.ServiceTraces {
+	traces := &entities.ServiceTraces{}
 
 	if creating != nil {
 		traces.AddCreating(creating)
@@ -234,7 +233,7 @@ func batch(serviceId int, creating *dto.TraceCreating, updating *dto.TraceUpdati
 		traces.AddUpdating(updating)
 	}
 
-	return map[int]*dto.ServiceTraces{serviceId: traces}
+	return map[int]*entities.ServiceTraces{serviceId: traces}
 }
 
 func TestAFinalTraceIsInsertedWithoutAnyRead(t *testing.T) {
@@ -371,7 +370,7 @@ func TestSaveFailsTheWholeBatchWhenAStoreFails(t *testing.T) {
 
 func TestATraceWithNeitherHalfFailsAlone(t *testing.T) {
 	traces := batch(1, creating(t), updating(t))
-	traces[1].AddId("empty", [12]byte{1})
+	traces[1].Items()["empty"] = &entities.Traces{}
 
 	result, err := New(&fakeStore{}, &fakePending{}).Handle(context.Background(), traces)
 
@@ -563,7 +562,7 @@ func TestAnUpdateKeepsThePidStoredInClickHouse(t *testing.T) {
 	merged := mergeTrace(
 		1,
 		"trace-1",
-		&dto.Traces{Updating: updating(t)},
+		&entities.Traces{Updating: updating(t)},
 		&entities.StoredTrace{Type: "request", Status: "started", Pid: uint32Of(77), CreatedAt: firstAt},
 		loggedAt,
 		secondAt,
@@ -575,7 +574,7 @@ func TestAnUpdateKeepsThePidStoredInClickHouse(t *testing.T) {
 }
 
 func TestATraceWithoutAPidHasNone(t *testing.T) {
-	merged := mergeTrace(1, "trace-1", &dto.Traces{Creating: creating(t), Updating: updating(t)}, nil, loggedAt, firstAt)
+	merged := mergeTrace(1, "trace-1", &entities.Traces{Creating: creating(t), Updating: updating(t)}, nil, loggedAt, firstAt)
 
 	if merged.row.Pid != nil {
 		t.Fatalf("a pid appeared from nowhere: %v", *merged.row.Pid)

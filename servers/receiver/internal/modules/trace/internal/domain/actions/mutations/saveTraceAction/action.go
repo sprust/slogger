@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"slogger/internal/dto"
 	"slogger/internal/helpers/datetime_helper"
+	"slogger/internal/helpers/json_helper"
 	"slogger/internal/modules/trace/entities"
 	"slogger/internal/modules/trace/internal/deps"
 	"slogger/internal/modules/trace/internal/repository/pending_trace_repository"
@@ -58,7 +58,7 @@ type Action struct {
 type batchTrace struct {
 	serviceId int
 	traceId   string
-	traces    *dto.Traces
+	traces    *entities.Traces
 	key       entities.Key
 	id        string
 	loggedAt  time.Time
@@ -81,7 +81,7 @@ type batchTrace struct {
 // Read the stored trace only when an update finds no pending trace or only a done mark.
 //
 // Saving must tolerate repeated writes: a batch can be retried after a partial failure.
-func (s *Action) Handle(ctx context.Context, batch map[int]*dto.ServiceTraces) (entities.Result, error) {
+func (s *Action) Handle(ctx context.Context, batch map[int]*entities.ServiceTraces) (entities.Result, error) {
 	result := entities.Result{Failed: map[int]map[string]bool{}}
 
 	items := make([]batchTrace, 0)
@@ -139,7 +139,7 @@ func (s *Action) Handle(ctx context.Context, batch map[int]*dto.ServiceTraces) (
 				continue
 			}
 
-			item.traces = &dto.Traces{Updating: item.traces.Updating, Ids: item.traces.Ids}
+			item.traces = &entities.Traces{Updating: item.traces.Updating}
 
 			delete(pendingTraces, item.id)
 		}
@@ -231,7 +231,7 @@ func (s *Action) Handle(ctx context.Context, batch map[int]*dto.ServiceTraces) (
 
 // waitsForUpdate says whether a trace written without its update is kept pending for it.
 // The create's isP decides when it was sent; without it, a started trace waits.
-func waitsForUpdate(creating *dto.TraceCreating, status string) bool {
+func waitsForUpdate(creating *entities.TraceCreating, status string) bool {
 	if creating != nil && creating.IsParent != nil {
 		return *creating.IsParent
 	}
@@ -307,7 +307,7 @@ type mergedTrace struct {
 func mergeTrace(
 	serviceId int,
 	traceId string,
-	traces *dto.Traces,
+	traces *entities.Traces,
 	stored *entities.StoredTrace,
 	loggedAt time.Time,
 	now time.Time,
@@ -404,7 +404,7 @@ func mergeTrace(
 	// where it is shown, and no data filter can find it.
 	objectData := json.RawMessage("{}")
 
-	if dto.IsObjectJson(data) {
+	if json_helper.IsObjectJson(data) {
 		objectData = data
 	}
 
@@ -494,7 +494,7 @@ func report(item mergedTrace, now time.Time) {
 // loggedAtOf is the moment a trace is filed under: the create's, or the update's copy of
 // it when the update comes first. Both must give the same moment for the two halves to
 // meet under one key.
-func loggedAtOf(traces *dto.Traces) (time.Time, bool) {
+func loggedAtOf(traces *entities.Traces) (time.Time, bool) {
 	if traces.Creating != nil {
 		return datetime_helper.ConvertLoggedAt(traces.Creating.LoggedAt), true
 	}
@@ -535,19 +535,19 @@ func isKnownTraceType(stored string) bool {
 // mergeData picks the data a trace is written with: the update's, else what is stored
 // unless it is empty, else the create's.
 func mergeData(updating json.RawMessage, existing json.RawMessage, creating json.RawMessage) json.RawMessage {
-	if !dto.IsNullJson(updating) {
+	if !json_helper.IsNullJson(updating) {
 		return updating
 	}
 
-	if !dto.IsEmptyJson(existing) {
+	if !json_helper.IsEmptyJson(existing) {
 		return existing
 	}
 
-	if !dto.IsNullJson(creating) {
+	if !json_helper.IsNullJson(creating) {
 		return creating
 	}
 
-	if !dto.IsNullJson(existing) {
+	if !json_helper.IsNullJson(existing) {
 		return existing
 	}
 

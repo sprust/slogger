@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"slogger/cmd/receiver/socket_server/transport"
-	"slogger/internal/dto"
 	"slogger/internal/modules/buffer"
 	"slogger/internal/modules/service"
 	"slogger/pkg/foundation/errs"
@@ -34,7 +33,7 @@ type Server struct {
 	network                string
 	address                string
 	listener               net.Listener
-	bufferService          *buffer.Buffer
+	buffer                 *buffer.Buffer
 	service                *service.Service
 	totalConnectionsCount  atomic.Uint64
 	activeConnectionsCount atomic.Int64
@@ -68,7 +67,7 @@ func New(network string, address string) *Server {
 		servCancel:             cancel,
 		network:                network,
 		address:                address,
-		bufferService:          buffer.Get(),
+		buffer:                 buffer.Get(),
 		service:                service.Get(),
 		totalConnectionsCount:  atomic.Uint64{},
 		activeConnectionsCount: atomic.Int64{},
@@ -178,7 +177,7 @@ func (s *Server) handleConnection(conn net.Conn) error {
 		return nil
 	}
 
-	var authMsg dto.AuthMessage
+	var authMsg transport.AuthMessage
 
 	err = json.Unmarshal(authPayload, &authMsg)
 
@@ -265,7 +264,7 @@ func (s *Server) handleConnection(conn net.Conn) error {
 				<-s.handlingSemaphore
 			}()
 
-			var tracesMsg dto.TracesMessage
+			var tracesMsg transport.TracesMessage
 
 			if err := json.Unmarshal(msg, &tracesMsg); err != nil {
 				slog.Error(errs.Err(err).Error())
@@ -273,7 +272,15 @@ func (s *Server) handleConnection(conn net.Conn) error {
 				return
 			}
 
-			if err := s.bufferService.Save(s.servContext, serviceId, &tracesMsg); err != nil {
+			creating, updating, err := tracesMsg.Decode()
+
+			if err != nil {
+				slog.Error(errs.Err(err).Error())
+
+				return
+			}
+
+			if err := s.buffer.Save(s.servContext, serviceId, creating, updating); err != nil {
 				slog.Error(errs.Err(err).Error())
 			}
 		}(message, serviceId)
