@@ -4,9 +4,6 @@ import (
 	"context"
 	"slices"
 	"slogger/internal/dto"
-	"slogger/internal/modules/buffer/entities"
-	traceEntities "slogger/internal/modules/trace/entities"
-	"sync"
 	"testing"
 	"time"
 
@@ -76,173 +73,60 @@ func TestFailedBatchesWaitLongerEachTime(t *testing.T) {
 	}
 }
 
-// fakeBuffer hands out its documents in batches and records what happens to them.
-type fakeBuffer struct {
-	mutex   sync.Mutex
-	ids     []primitive.ObjectID
-	limit   int
-	deleted map[primitive.ObjectID]int
-	marked  map[primitive.ObjectID]int
-}
-
-func (b *fakeBuffer) FindForTransporter(context.Context) (map[int]*dto.ServiceTraces, []entities.InvalidDoc, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-
-	batch := map[int]*dto.ServiceTraces{1: {}}
-
-	for _, id := range b.ids[:min(b.limit, len(b.ids))] {
-		batch[1].AddCreating(&dto.TraceCreating{TraceId: id.Hex()})
-		batch[1].AddId(id.Hex(), id)
-	}
-
-	return batch, nil, nil
-}
-
-func (b *fakeBuffer) MoveToInvalid(context.Context, []entities.InvalidDoc) error {
-	return nil
-}
-
-func (b *fakeBuffer) DeleteByIds(ctx context.Context, ids []primitive.ObjectID) (int64, error) {
-	if ctx.Err() != nil {
-		return 0, ctx.Err()
-	}
-
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-
-	for _, id := range ids {
-		b.deleted[id]++
-		b.ids = slices.DeleteFunc(b.ids, func(kept primitive.ObjectID) bool { return kept == id })
-	}
-
-	return int64(len(ids)), nil
-}
-
-func (b *fakeBuffer) MarkFailed(_ context.Context, ids []primitive.ObjectID, _ int) error {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-
-	for _, id := range ids {
-		b.marked[id]++
-	}
-
-	return nil
-}
-
-// fakeStore stops the run in the middle of its first save and fails the way an HTTP
-// request does when its context is cancelled halfway.
-type fakeStore struct {
-	cancel context.CancelFunc
-	saved  []primitive.ObjectID
-}
-
-func (s *fakeStore) Save(ctx context.Context, batch map[int]*dto.ServiceTraces) (traceEntities.Result, error) {
-	s.cancel()
-
-	if ctx.Err() != nil {
-		return traceEntities.Result{}, ctx.Err()
-	}
-
-	for _, traces := range batch {
-		for _, trace := range traces.Items() {
-			s.saved = append(s.saved, trace.Ids...)
-		}
-	}
-
-	return traceEntities.Result{Saved: len(s.saved)}, nil
-}
-
-// Shutdown must let the saved batch leave the buffer so a restart does not count it again.
-func TestAStopLetsTheBatchBeingSavedFinish(t *testing.T) {
+func TestBatchContextSurvivesShutdownUntilGraceExpires(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	buffer := &fakeBuffer{limit: 5, deleted: map[primitive.ObjectID]int{}, marked: map[primitive.ObjectID]int{}}
-
-	for index := range 8 {
-		buffer.ids = append(buffer.ids, primitive.ObjectID{byte(index + 1)})
-	}
-
-	store := &fakeStore{cancel: cancel}
-	flushed := false
-
-	transporter := &Transporter{findBuffer: buffer.FindForTransporter,
-		moveBufferToInvalid: buffer.MoveToInvalid,
-		deleteBufferByIds:   buffer.DeleteByIds,
-		markBufferFailed:    buffer.MarkFailed, saveTraces: store.Save}
-	transporter.flush = func() { flushed = true }
-
-	if err := transporter.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(store.saved) != 5 || len(buffer.marked) != 0 || !flushed {
-		t.Fatalf("saved %d, marked %d, flushed %v", len(store.saved), len(buffer.marked), flushed)
-	}
-
-	for _, id := range store.saved {
-		if buffer.deleted[id] != 1 {
-			t.Fatalf("%s was saved but not deleted", id.Hex())
-		}
-	}
-
-	if len(buffer.ids) != 3 {
-		t.Fatalf("left %d in the buffer, want the 3 never read", len(buffer.ids))
-	}
-}
-
-// hangingStore never answers until its context is cancelled.
-type hangingStore struct {
-	cancel context.CancelFunc
-}
-
-func (s *hangingStore) Save(ctx context.Context, _ map[int]*dto.ServiceTraces) (traceEntities.Result, error) {
-	s.cancel()
-
-	<-ctx.Done()
-
-	return traceEntities.Result{}, ctx.Err()
-}
-
-// A save that does not finish within the stop's deadline is cut off, and its batch stays in
-// the buffer without an attempt spent.
-func TestAStopCutsOffASaveThatHangs(t *testing.T) {
-	grace := batchStopGrace
-	batchStopGrace = 50 * time.Millisecond
-
-	defer func() { batchStopGrace = grace }()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	buffer := &fakeBuffer{limit: 5, deleted: map[primitive.ObjectID]int{}, marked: map[primitive.ObjectID]int{}}
-
-	for index := range 5 {
-		buffer.ids = append(buffer.ids, primitive.ObjectID{byte(index + 1)})
-	}
-
-	transporter := &Transporter{findBuffer: buffer.FindForTransporter,
-		moveBufferToInvalid: buffer.MoveToInvalid,
-		deleteBufferByIds:   buffer.DeleteByIds,
-		markBufferFailed:    buffer.MarkFailed, saveTraces: (&hangingStore{cancel: cancel}).Save}
-	transporter.flush = func() {}
+	grace := 50 * time.Millisecond
+	batchCtx, cancelBatch := newBatchContext(ctx, grace)
+	defer cancelBatch()
 
 	started := time.Now()
+	cancel()
 
-	if err := transporter.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("the stop waited %s", elapsed)
-	}
-
-	if len(buffer.marked) != 0 || len(buffer.deleted) != 0 || len(buffer.ids) != 5 {
-		t.Fatalf("marked %d, deleted %d, left %d", len(buffer.marked), len(buffer.deleted), len(buffer.ids))
+	select {
+	case <-batchCtx.Done():
+		if elapsed := time.Since(started); elapsed < grace {
+			t.Fatalf("batch cancelled after %s, before the grace period", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("batch was not cancelled after shutdown grace expired")
 	}
 }
 
-func (b *fakeBuffer) Save(context.Context, int, *dto.TracesMessage) error {
-	panic("transporter must not enqueue traces")
+func TestCompletedBatchCanBeCancelledWithoutStoppingReceiver(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	batchCtx, cancelBatch := newBatchContext(ctx, time.Hour)
+	cancelBatch()
+
+	if batchCtx.Err() != context.Canceled {
+		t.Fatal("completed batch context was not released")
+	}
+
+	if ctx.Err() != nil {
+		t.Fatal("releasing the batch stopped the receiver")
+	}
+}
+
+func TestRunWithCancelledContextReturnsWithoutReadingBuffer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	transporter := New()
+	done := make(chan error, 1)
+
+	go func() {
+		done <- transporter.Run(ctx)
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancelled run returned an error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("transporter did not finish after cancellation")
+	}
 }

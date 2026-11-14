@@ -5,9 +5,7 @@ import (
 	"log/slog"
 	"slogger/internal/dto"
 	"slogger/internal/modules/buffer"
-	bufferEntities "slogger/internal/modules/buffer/entities"
 	"slogger/internal/modules/trace"
-	"slogger/internal/modules/trace/entities"
 	"slogger/internal/modules/trace_metric"
 	"slogger/internal/modules/watcher"
 	"slogger/pkg/foundation/errs"
@@ -20,8 +18,8 @@ import (
 const maxSaveAttempts = 5
 
 // batchStopGrace is how long a stop lets the batch being saved run on, short of the 10
-// seconds main waits for the transporter. A variable for the tests.
-var batchStopGrace = 7 * time.Second
+// seconds main waits for the transporter.
+const batchStopGrace = 7 * time.Second
 
 // Backoff gives a transient failure time to clear before the batch exhausts its attempts.
 const (
@@ -38,12 +36,10 @@ func nextPause(previous time.Duration, lower time.Duration, upper time.Duration)
 type Transporter struct {
 	ctx                     context.Context
 	cancel                  context.CancelFunc
-	findBuffer              func(context.Context) (map[int]*dto.ServiceTraces, []bufferEntities.InvalidDoc, error)
-	moveBufferToInvalid     func(context.Context, []bufferEntities.InvalidDoc) error
-	deleteBufferByIds       func(context.Context, []primitive.ObjectID) (int64, error)
-	markBufferFailed        func(context.Context, []primitive.ObjectID, int) error
-	saveTraces              func(context.Context, map[int]*dto.ServiceTraces) (entities.Result, error)
-	flush                   func()
+	buffer                  *buffer.Buffer
+	trace                   *trace.Trace
+	watcher                 *watcher.Watcher
+	traceMetric             *trace_metric.TraceMetric
 	totalHandledBufferCount atomic.Uint64
 	totalDeletedBufferCount atomic.Uint64
 	closing                 atomic.Bool
@@ -57,29 +53,14 @@ type Stats struct {
 func New() *Transporter {
 	ctx, cancel := context.WithCancel(context.Background())
 
-	transporter := &Transporter{
-		ctx:    ctx,
-		cancel: cancel,
-		findBuffer: func(ctx context.Context) (map[int]*dto.ServiceTraces, []bufferEntities.InvalidDoc, error) {
-			return buffer.Get().FindForTransporter(ctx)
-		},
-		moveBufferToInvalid: func(ctx context.Context, docs []bufferEntities.InvalidDoc) error {
-			return buffer.Get().MoveToInvalid(ctx, docs)
-		},
-		deleteBufferByIds: func(ctx context.Context, ids []primitive.ObjectID) (int64, error) {
-			return buffer.Get().DeleteByIds(ctx, ids)
-		},
-		markBufferFailed: func(ctx context.Context, ids []primitive.ObjectID, maxAttempts int) error {
-			return buffer.Get().MarkFailed(ctx, ids, maxAttempts)
-		},
-		saveTraces: func(ctx context.Context, batch map[int]*dto.ServiceTraces) (entities.Result, error) {
-			return trace.Get().Save(ctx, batch)
-		},
+	return &Transporter{
+		ctx:         ctx,
+		cancel:      cancel,
+		buffer:      buffer.Get(),
+		trace:       trace.Get(),
+		watcher:     watcher.Get(),
+		traceMetric: trace_metric.Get(),
 	}
-
-	transporter.flush = transporter.flushCounters
-
-	return transporter
 }
 
 func (s *Transporter) Run(ctx context.Context) error {
@@ -98,20 +79,13 @@ func (s *Transporter) Run(ctx context.Context) error {
 
 	// Allow the current batch to finish saving and leave the buffer before shutdown.
 	// The deadline must expire before main stops waiting.
-	batchCtx, cancelBatch := context.WithCancel(context.WithoutCancel(ctx))
+	batchCtx, cancelBatch := newBatchContext(ctx, batchStopGrace)
 	defer cancelBatch()
-
-	grace := batchStopGrace
-
-	stopBatchLater := context.AfterFunc(ctx, func() {
-		time.AfterFunc(grace, cancelBatch)
-	})
-	defer stopBatchLater()
 
 	// The context as well as the flag: a shutdown cancels it first, and the flush below
 	// is the point of getting out of here at all.
 	for !s.closing.Load() && ctx.Err() == nil {
-		serviceTracesMap, invalidDocs, bufferErr := s.findBuffer(ctx)
+		serviceTracesMap, invalidDocs, bufferErr := s.buffer.FindForTransporter(ctx)
 
 		if bufferErr != nil {
 			slog.Error("Failed to find traces for transporter: " + bufferErr.Error())
@@ -125,7 +99,7 @@ func (s *Transporter) Run(ctx context.Context) error {
 		// document readable, and until it is gone it is among the oldest in the buffer and
 		// takes a place in every batch this reads.
 		if len(invalidDocs) > 0 {
-			if err := s.moveBufferToInvalid(ctx, invalidDocs); err != nil {
+			if err := s.buffer.MoveToInvalid(ctx, invalidDocs); err != nil {
 				slog.Error(errs.Err(err).Error())
 			}
 		}
@@ -136,7 +110,7 @@ func (s *Transporter) Run(ctx context.Context) error {
 			continue
 		}
 
-		result, err := s.saveTraces(batchCtx, serviceTracesMap)
+		result, err := s.trace.Save(batchCtx, serviceTracesMap)
 
 		if err != nil {
 			slog.Error("Failed to save traces: " + err.Error())
@@ -154,7 +128,7 @@ func (s *Transporter) Run(ctx context.Context) error {
 		savedIds, failedIds := splitIds(serviceTracesMap, result.Failed, err != nil)
 
 		if len(savedIds) > 0 {
-			deletedCount, err := s.deleteBufferByIds(batchCtx, savedIds)
+			deletedCount, err := s.buffer.DeleteByIds(batchCtx, savedIds)
 
 			if err != nil {
 				slog.Error(errs.Err(err).Error())
@@ -164,7 +138,7 @@ func (s *Transporter) Run(ctx context.Context) error {
 		}
 
 		if len(failedIds) > 0 {
-			if err := s.markBufferFailed(batchCtx, failedIds, maxSaveAttempts); err != nil {
+			if err := s.buffer.MarkFailed(batchCtx, failedIds, maxSaveAttempts); err != nil {
 				slog.Error(errs.Err(err).Error())
 			}
 		}
@@ -178,9 +152,23 @@ func (s *Transporter) Run(ctx context.Context) error {
 		}
 	}
 
-	s.flush()
+	s.flushCounters()
 
 	return nil
+}
+
+// newBatchContext lets the current batch finish during the shutdown grace period.
+func newBatchContext(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	batchCtx, cancelBatch := context.WithCancel(context.WithoutCancel(ctx))
+
+	stopBatchLater := context.AfterFunc(ctx, func() {
+		time.AfterFunc(grace, cancelBatch)
+	})
+
+	return batchCtx, func() {
+		stopBatchLater()
+		cancelBatch()
+	}
 }
 
 // flushCounters writes out what the watchers and the trace metrics have collected but not
@@ -197,11 +185,11 @@ func (s *Transporter) flushCounters() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if err := watcher.Get().Flush(ctx, true); err != nil {
+	if err := s.watcher.Flush(ctx, true); err != nil {
 		slog.Error(errs.Err(err).Error())
 	}
 
-	if err := trace_metric.Get().Flush(ctx); err != nil {
+	if err := s.traceMetric.Flush(ctx); err != nil {
 		slog.Error(errs.Err(err).Error())
 	}
 }
