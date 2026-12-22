@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"slogger/internal/modules/service/internal/domain/actions/queries/findServiceByTokenAction"
-	"slogger/internal/modules/service/internal/errors"
 	"sync"
 )
 
@@ -24,6 +23,12 @@ func Get() *Service {
 	return instance
 }
 
-func (s *Service) FindIdByToken(ctx context.Context, token string) (int, errors.Error) {
-	return s.findServiceIdByTokenAction.Handle(ctx, token)
+func (s *Service) FindIdByToken(ctx context.Context, token string) (int, error) {
+	serviceId, err := s.findServiceIdByTokenAction.Handle(ctx, token)
+
+	if err != nil {
+		return 0, err
+	}
+
+	return serviceId, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"slogger/internal/modules/watcher/internal/deps"
 	"slogger/internal/modules/watcher/internal/repository/watcher_repository"
@@ -228,10 +229,11 @@ func (s *Service) compile(watchers []watcher_repository.Watcher) {
 	bySignature := make(map[string]*matcher, len(watchers))
 	order := make([]string, 0, len(watchers))
 	known := make(map[int]struct{}, len(watchers))
+	nextSkipped := make(map[int]int)
 
 	for _, watcher := range watchers {
 		if watcher.Match.Version != supportedMatchVersion {
-			s.reportSkipped(watcher)
+			nextSkipped[watcher.Id] = watcher.Match.Version
 
 			continue
 		}
@@ -277,11 +279,20 @@ func (s *Service) compile(watchers []watcher_repository.Watcher) {
 	}
 
 	s.matchersMu.Lock()
+	for watcherId, version := range nextSkipped {
+		if prev, ok := s.skipped[watcherId]; !ok || prev != version {
+			slog.Warn(
+				"watcher skipped: its filter is of a version this receiver does not understand",
+				"watcher", watcherId,
+				"version", version,
+			)
+		}
+	}
+	s.skipped = nextSkipped
 	s.byService = byService
 	s.global = global
-	s.matchersMu.Unlock()
-
 	s.active.Store(len(order) > 0)
+	s.matchersMu.Unlock()
 
 	s.dropUnknownBuckets(known)
 }
@@ -298,10 +309,17 @@ func (s *Service) Flush(ctx context.Context, all bool) error {
 		return nil
 	}
 
-	// Detached from the caller's context: the buckets have already left memory, and a
-	// SIGTERM arriving between the two would otherwise take them with it. The deadline is
-	// what keeps the write bounded instead.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushTimeout)
+	// Detached from the caller's cancellation: the buckets have already left memory, and a
+	// SIGTERM arriving between the two would otherwise take them with it. Preserve a
+	// tighter caller deadline (such as the transporter's shutdown budget).
+	timeout := pushTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 
 	if err := s.timelines.Push(writeCtx, buckets); err != nil {
@@ -340,6 +358,10 @@ func (s *Service) AddTrace(
 		}
 	}()
 
+	if duration != nil && (math.IsNaN(*duration) || math.IsInf(*duration, 0) || *duration < 0) {
+		duration = nil
+	}
+
 	// Neither a new trace nor a duration: there is nothing in this write to record.
 	if !isNew && duration == nil {
 		return
@@ -372,7 +394,14 @@ func (s *Service) AddTrace(
 	finishedAt := startedAt
 
 	if duration != nil {
-		finished := loggedAt.Add(time.Duration(*duration * float64(time.Second)))
+		var finished time.Time
+		maxSeconds := float64(math.MaxInt64) / float64(time.Second)
+
+		if *duration >= maxSeconds {
+			finished = now
+		} else {
+			finished = loggedAt.Add(time.Duration(*duration * float64(time.Second)))
+		}
 
 		if finished.After(now) {
 			finished = now
@@ -388,14 +417,26 @@ func (s *Service) AddTrace(
 
 	for _, watcherId := range watcherIds {
 		if isNew {
-			bucket, group := s.groupFor(watcherId, startedAt, signature, serviceId, traceType, sortedTags)
+			incomingDur := 0.0
+			if duration != nil && startedAt == finishedAt {
+				incomingDur = *duration
+			}
+
+			bucket, group := s.groupFor(watcherId, startedAt, signature, serviceId, traceType, sortedTags, incomingDur, 1)
 
 			bucket.count++
-			group.count++
+			if group != nil {
+				group.count++
+			}
 		}
 
 		if duration != nil {
-			bucket, group := s.groupFor(watcherId, finishedAt, signature, serviceId, traceType, sortedTags)
+			incomingCount := 0
+			if isNew && startedAt == finishedAt {
+				incomingCount = 1
+			}
+
+			bucket, group := s.groupFor(watcherId, finishedAt, signature, serviceId, traceType, sortedTags, *duration, incomingCount)
 
 			bucket.durCount++
 			bucket.durSum += *duration
@@ -404,22 +445,26 @@ func (s *Service) AddTrace(
 				bucket.durMax = *duration
 			}
 
-			group.durCount++
-			group.durSum += *duration
+			if group != nil {
+				group.durCount++
+				group.durSum += *duration
 
-			// The slowest trace of the group keeps its name, so the panel can point at
-			// something rather than only report a number.
-			if *duration > group.durMax || group.traceId == "" {
-				group.durMax = *duration
-				group.traceId = traceId
-				group.traceLoggedAt = traceLoggedAt
+				// The slowest trace of the group keeps its name, so the panel can point at
+				// something rather than only report a number.
+				if *duration > group.durMax || group.traceId == "" {
+					group.durMax = *duration
+					group.traceId = traceId
+					group.traceLoggedAt = traceLoggedAt
+				}
 			}
 		}
 	}
 }
 
 // groupFor hands back the bucket of one moment and the group of one shape inside it,
-// making either where it does not exist yet. The caller holds bucketsMu.
+// making either where it does not exist yet. Returns a nil group when the bucket is at
+// capacity and the newcomer is less remarkable than every group already tracked.
+// The caller holds bucketsMu.
 func (s *Service) groupFor(
 	watcherId int,
 	at int64,
@@ -427,6 +472,8 @@ func (s *Service) groupFor(
 	serviceId int,
 	traceType string,
 	sortedTags []string,
+	incomingDur float64,
+	incomingCount int,
 ) (*bucketState, *groupState) {
 	key := bucketKey{watcherId: watcherId, at: at}
 
@@ -441,11 +488,19 @@ func (s *Service) groupFor(
 	group := bucket.groups[signature]
 
 	if group == nil {
-		// Full: the fastest group makes way. Refusing the newcomer instead used to hide a
-		// slow trace of a shape that arrived twenty-first, which is exactly the trace a
-		// slow_traces watcher exists to find.
+		// Full: evict the least remarkable group only if the newcomer is at least as
+		// remarkable as it.
 		if len(bucket.groups) >= maxGroups {
-			evictFastestGroup(bucket)
+			victimKey, victim := leastRemarkableGroup(bucket)
+			candidate := &groupState{durMax: incomingDur, count: incomingCount}
+
+			if victim != nil && lessRemarkable(candidate, victim) {
+				return bucket, nil
+			}
+
+			if victimKey != "" {
+				delete(bucket.groups, victimKey)
+			}
 		}
 
 		group = &groupState{
@@ -472,6 +527,14 @@ func (s *Service) groupFor(
 // first, and the busiest shape of the window — the one the panel exists to show — is as
 // likely to go as a shape seen once.
 func evictFastestGroup(bucket *bucketState) {
+	fastest, _ := leastRemarkableGroup(bucket)
+
+	if fastest != "" {
+		delete(bucket.groups, fastest)
+	}
+}
+
+func leastRemarkableGroup(bucket *bucketState) (string, *groupState) {
 	var (
 		fastest string
 		found   *groupState
@@ -484,9 +547,7 @@ func evictFastestGroup(bucket *bucketState) {
 		}
 	}
 
-	if fastest != "" {
-		delete(bucket.groups, fastest)
-	}
+	return fastest, found
 }
 
 // lessRemarkable says whether the first group is the better one to lose.
@@ -579,23 +640,6 @@ func (s *Service) dropUnknownBuckets(known map[int]struct{}) {
 	}
 }
 
-func (s *Service) reportSkipped(watcher watcher_repository.Watcher) {
-	s.matchersMu.Lock()
-	defer s.matchersMu.Unlock()
-
-	if version, ok := s.skipped[watcher.Id]; ok && version == watcher.Match.Version {
-		return
-	}
-
-	s.skipped[watcher.Id] = watcher.Match.Version
-
-	slog.Warn(
-		"watcher skipped: its filter is of a version this receiver does not understand",
-		"watcher", watcher.Id,
-		"version", watcher.Match.Version,
-	)
-}
-
 func (b *bucketState) toDocument(at time.Time) watcher_timeline_repository.Bucket {
 	groups := make([]watcher_timeline_repository.Group, 0, len(b.groups))
 
@@ -650,11 +694,9 @@ func groupSignature(serviceId int, traceType string, tags []string) (string, []s
 	return builder.String(), sorted
 }
 
-// sep separates the parts of a signature: a byte that cannot appear in a type or a tag,
-// so no two different filters can ever spell the same string.
-const sep = "\x00"
-
 // matchSignature is what makes two watchers asking the same question share one matcher.
+// Length-prefixing every list and element avoids delimiter collisions and keeps an
+// unrestricted filter (nil/empty) distinct from one explicitly matching "".
 func matchSignature(match watcher_repository.Match) string {
 	serviceIds := append([]int(nil), match.ServiceIds...)
 	slices.Sort(serviceIds)
@@ -666,14 +708,28 @@ func matchSignature(match watcher_repository.Match) string {
 		parts = append(parts, strconv.Itoa(serviceId))
 	}
 
-	// A byte no tag or type can contain, the same one groupSignature uses. With a comma
-	// and a pipe, a watcher on the single tag "a,b" signed the same as one on the two tags
-	// "a" and "b" — they were folded into one matcher and the second collected the first's
-	// traffic.
-	return strings.Join(parts, sep) +
-		sep + sep + strings.Join(sortedUnique(match.Types), sep) +
-		sep + sep + strings.Join(sortedUnique(match.Tags), sep) +
-		sep + sep + strings.Join(sortedUnique(match.Statuses), sep)
+	var builder strings.Builder
+
+	writeSignatureList(&builder, parts)
+	writeSignatureList(&builder, sortedUnique(match.Types))
+	writeSignatureList(&builder, sortedUnique(match.Tags))
+	writeSignatureList(&builder, sortedUnique(match.Statuses))
+
+	return builder.String()
+}
+
+func writeSignatureList(builder *strings.Builder, values []string) {
+	builder.WriteString(strconv.Itoa(len(values)))
+	builder.WriteByte(':')
+
+	for _, value := range values {
+		builder.WriteString(strconv.Itoa(len(value)))
+		builder.WriteByte(':')
+		builder.WriteString(value)
+		builder.WriteByte(';')
+	}
+
+	builder.WriteByte('|')
 }
 
 func sortedUnique(values []string) []string {

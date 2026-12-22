@@ -7,26 +7,42 @@ import (
 	"log/slog"
 	"os/signal"
 	"slogger/pkg/foundation/logging"
+	"sync"
 	"syscall"
 	"time"
 )
 
-var instance *App
+var (
+	instanceMu sync.Mutex
+	instance   *App
 
-type App struct{}
+	ErrShutdownTimeout = errors.New("shutdown timed out")
+)
+
+type App struct {
+	logger *logging.Logger
+}
 
 func InitApp() *App {
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+
 	if instance != nil {
 		panic("app already initialized")
 	}
 
-	instance = &App{}
+	instance = &App{
+		logger: logging.Init(),
+	}
 
 	return instance
 }
 
 func (a *App) Run(tasks ...func(context.Context) error) (err error) {
-	logger := logging.Init()
+	logger := a.logger
+	if logger == nil {
+		logger = logging.Init()
+	}
 
 	defer func() {
 		err = errors.Join(err, logger.Close())
@@ -87,9 +103,26 @@ func (a *App) runTasks(
 			result = errors.Join(result, err)
 			remaining--
 		case <-deadline.C:
-			return errors.Join(result, fmt.Errorf("shutdown timed out with %d tasks remaining", remaining))
+			return errors.Join(result, fmt.Errorf("%w with %d tasks remaining", ErrShutdownTimeout, remaining))
 		}
 	}
 
 	return result
+}
+
+// IsOnlyShutdownTimeout reports whether err consists solely of shutdown timeout errors.
+func IsOnlyShutdownTimeout(err error) bool {
+	if err == nil || !errors.Is(err, ErrShutdownTimeout) {
+		return false
+	}
+
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, item := range joined.Unwrap() {
+			if item != nil && !errors.Is(item, ErrShutdownTimeout) {
+				return false
+			}
+		}
+	}
+
+	return true
 }

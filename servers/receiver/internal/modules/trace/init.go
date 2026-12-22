@@ -4,7 +4,6 @@ import (
 	"context"
 	"slogger/internal/modules/trace/entities"
 	"slogger/internal/modules/trace/internal/domain/actions/mutations/saveTraceAction"
-	"slogger/internal/modules/trace/internal/errors"
 	"sync"
 )
 
@@ -25,11 +24,11 @@ func Get() *Trace {
 	return instance
 }
 
-func (s *Trace) Save(ctx context.Context, batch map[int]*entities.ServiceTraces) (entities.Result, errors.Error) {
+func (s *Trace) Save(ctx context.Context, batch map[int]*entities.ServiceTraces) (entities.Result, error) {
 	result, err := s.saveAction.Handle(ctx, batch)
 
 	if err != nil {
-		return result, errors.Internal(err)
+		return result, err
 	}
 
 	return result, nil

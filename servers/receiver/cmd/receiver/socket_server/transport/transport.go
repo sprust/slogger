@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxPayloadSize = 10 * 1024 * 1024 // 10 mb
+	maxPayloadSize uint32 = 10 * 1024 * 1024 // 10 mb
 	// readTimeout bounds a message that has already started arriving. It is
 	// deliberately not applied while the connection is idle: senders keep the
 	// connection open between batches, and closing an idle one makes the sender
@@ -31,11 +31,17 @@ func NewTransport(conn net.Conn) *Transport {
 }
 
 func (t *Transport) Read() ([]byte, error) {
+	return t.readWithInitialDeadline(time.Time{})
+}
+
+func (t *Transport) ReadWithTimeout(timeout time.Duration) ([]byte, error) {
+	return t.readWithInitialDeadline(time.Now().Add(timeout))
+}
+
+func (t *Transport) readWithInitialDeadline(initialDeadline time.Time) ([]byte, error) {
 	sizeBuf := make([]byte, 4)
 
-	// Wait for the next message without a deadline — an idle connection is not a
-	// stuck one. Dead peers are reaped by TCP keep-alive, not here.
-	if err := t.conn.SetReadDeadline(time.Time{}); err != nil {
+	if err := t.conn.SetReadDeadline(initialDeadline); err != nil {
 		return nil, errs.Err(err)
 	}
 
@@ -57,17 +63,17 @@ func (t *Transport) Read() ([]byte, error) {
 		return nil, errs.Err(err)
 	}
 
-	size := int(binary.BigEndian.Uint32(sizeBuf))
+	rawSize := binary.BigEndian.Uint32(sizeBuf)
 
-	if size == 0 {
+	if rawSize == 0 {
 		return []byte{}, nil
 	}
 
-	if size > maxPayloadSize {
-		return nil, errs.Err(fmt.Errorf("payload too large: %d > %d", size, maxPayloadSize))
+	if rawSize > maxPayloadSize {
+		return nil, errs.Err(fmt.Errorf("payload too large: %d > %d", rawSize, maxPayloadSize))
 	}
 
-	payload := make([]byte, size)
+	payload := make([]byte, int(rawSize))
 
 	if _, err := io.ReadFull(t.conn, payload); err != nil {
 		return nil, errs.Err(err)

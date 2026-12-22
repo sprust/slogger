@@ -1,6 +1,8 @@
 package collector
 
 import (
+	"context"
+	"math"
 	"slogger/internal/modules/watcher/internal/repository/watcher_repository"
 	"slogger/internal/modules/watcher/internal/repository/watcher_timeline_repository"
 	"strconv"
@@ -724,5 +726,93 @@ func TestTheCapSeparatesEquallySlowGroupsByCount(t *testing.T) {
 
 	if _, ok := bucket.groups["quiet"]; ok {
 		t.Fatal("the quiet group should have made way")
+	}
+}
+
+func TestMatchSignatureDistinguishesEmptyFilterFromEmptyStringElement(t *testing.T) {
+	unrestricted := matchSignature(watcher_repository.Match{})
+	emptyType := matchSignature(watcher_repository.Match{Types: []string{""}})
+	emptyTag := matchSignature(watcher_repository.Match{Tags: []string{""}})
+	nullByte := matchSignature(watcher_repository.Match{Types: []string{"a\x00b"}})
+	splitNull := matchSignature(watcher_repository.Match{Types: []string{"a", "b"}})
+
+	if unrestricted == emptyType || unrestricted == emptyTag || emptyType == emptyTag {
+		t.Fatalf("unrestricted and empty-string filters collided: %q / %q / %q", unrestricted, emptyType, emptyTag)
+	}
+	if nullByte == splitNull {
+		t.Fatalf("embedded NUL byte collided with two elements: %q", nullByte)
+	}
+}
+
+func TestAFullBucketOfSlowGroupsDoesNotEvictForAFastNewcomer(t *testing.T) {
+	service := newTestService(1, watcher_repository.Match{Version: 2})
+
+	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
+	slow := 10.0
+
+	for i := 0; i < maxGroups; i++ {
+		service.AddTrace(1, "slow-"+strconv.Itoa(i), "slow-"+strconv.Itoa(i), nil, "", &slow, at, true)
+	}
+
+	fast := 0.001
+	service.AddTrace(1, "fast-newcomer", "fast-newcomer", nil, "", &fast, at, true)
+
+	bucket := bucketAt(t, bucketsByTime(t, service), at)
+
+	if bucket.Count != maxGroups+1 {
+		t.Fatalf("bucket count should still include newcomer: got %d", bucket.Count)
+	}
+
+	for _, group := range bucket.Groups {
+		if group.TraceId == "fast-newcomer" {
+			t.Fatal("fast newcomer evicted one of the slow groups")
+		}
+	}
+}
+
+func TestAddTraceIgnoresInvalidDurations(t *testing.T) {
+	service := newTestService(1, watcher_repository.Match{Version: 2})
+	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
+
+	for _, bad := range []float64{-1.5, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		d := bad
+		service.AddTrace(1, "bad", "http", nil, "", &d, at, false)
+	}
+
+	if buckets := service.takeBuckets(true); len(buckets) != 0 {
+		t.Fatalf("invalid durations should be ignored, got %+v", buckets)
+	}
+}
+
+type fakeTimelineRepo struct {
+	pushFunc func(ctx context.Context, byWatcher map[int][]watcher_timeline_repository.Bucket) error
+}
+
+func (f *fakeTimelineRepo) Push(ctx context.Context, byWatcher map[int][]watcher_timeline_repository.Bucket) error {
+	return f.pushFunc(ctx, byWatcher)
+}
+
+func TestFlushRespectsTighterCallerDeadline(t *testing.T) {
+	var seenDeadline time.Time
+	repo := &fakeTimelineRepo{
+		pushFunc: func(ctx context.Context, _ map[int][]watcher_timeline_repository.Bucket) error {
+			seenDeadline, _ = ctx.Deadline()
+			return nil
+		},
+	}
+
+	service := New(nil, repo)
+	service.compile([]watcher_repository.Watcher{{Id: 1, Match: watcher_repository.Match{Version: 2}}})
+	service.AddTrace(1, "trace-1", "http", nil, "", nil, time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC), true)
+
+	callerCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	if err := service.Flush(callerCtx, true); err != nil {
+		t.Fatalf("Flush failed: %v", err)
+	}
+
+	if time.Until(seenDeadline) > time.Second {
+		t.Fatalf("Flush ignored tighter caller deadline: remaining=%v", time.Until(seenDeadline))
 	}
 }

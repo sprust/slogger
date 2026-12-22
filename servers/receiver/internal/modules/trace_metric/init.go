@@ -5,7 +5,6 @@ import (
 	"slogger/internal/modules/trace_metric/internal/domain/actions/mutations/addTraceAction"
 	"slogger/internal/modules/trace_metric/internal/domain/actions/mutations/flushTraceMetricAction"
 	"slogger/internal/modules/trace_metric/internal/domain/actions/mutations/runTraceMetricAction"
-	"slogger/internal/modules/trace_metric/internal/errors"
 	"sync"
 	"time"
 )
@@ -35,8 +34,12 @@ func (s *TraceMetric) Run(ctx context.Context) {
 	s.runAction.Handle(ctx)
 }
 
-func (s *TraceMetric) Flush(ctx context.Context) errors.Error {
-	return s.flushAction.Handle(ctx)
+func (s *TraceMetric) Flush(ctx context.Context) error {
+	if err := s.flushAction.Handle(ctx); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func (s *TraceMetric) AddTrace(

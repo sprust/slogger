@@ -42,14 +42,22 @@ type Repository interface {
 	Insert(ctx context.Context, rows []entities.Row) error
 }
 
-func NewClickhouseRepository(conn *clickhouse.Connection) *ClickhouseRepository {
+const defaultTable = "traces"
+
+func NewClickhouseRepository(conn *clickhouse.Connection, tableName string) *ClickhouseRepository {
+	if tableName == "" {
+		tableName = defaultTable
+	}
+
 	return &ClickhouseRepository{
-		conn: conn,
+		conn:      conn,
+		tableName: tableName,
 	}
 }
 
 type ClickhouseRepository struct {
-	conn *clickhouse.Connection
+	conn      *clickhouse.Connection
+	tableName string
 }
 
 // FindExisting reads the stored version of each trace of a batch in one query.
@@ -71,7 +79,7 @@ func (r *ClickhouseRepository) FindExisting(ctx context.Context, keys []entities
 }
 
 func (r *ClickhouseRepository) findExisting(ctx context.Context, keys []entities.Key, result map[entities.Key]entities.StoredTrace) error {
-	query := "SELECT sid, tid, lat, ptid, tp, st, tgs, dt_raw, dur, mem, cpu, pid, cat FROM traces FINAL " +
+	query := "SELECT sid, tid, lat, ptid, tp, st, tgs, dt_raw, dur, mem, cpu, pid, cat FROM " + r.tableName + " FINAL " +
 		"WHERE (sid, lat, tid) IN {keys:Array(Tuple(UInt32, DateTime64(6, 'UTC'), String))} " +
 		"FORMAT JSONEachRow"
 
@@ -168,7 +176,7 @@ func (r *ClickhouseRepository) Insert(ctx context.Context, rows []entities.Row) 
 	body, err := r.conn.Send(
 		ctx,
 		map[string]string{
-			"query": "INSERT INTO traces FORMAT JSONEachRow",
+			"query": "INSERT INTO " + r.tableName + " FORMAT JSONEachRow",
 			// a key with a dot beside the same path nested (`a.b` and `a: {b}`) would refuse
 			// the whole batch; dt keeps the first, dt_raw keeps both
 			"type_json_skip_duplicated_paths": "1",

@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -22,18 +21,15 @@ func Init() *Logger {
 	once.Do(func() {
 		logKeepDays, err := strconv.Atoi(os.Getenv("LOG_KEEP_DAYS"))
 
-		if err != nil {
-			panic(
-				errors.New(
-					fmt.Sprintf(
-						"LOG_KEEP_DAYS is not set or invalid: %v",
-						err,
-					),
-				),
-			)
+		if err != nil || logKeepDays < 0 {
+			panic(fmt.Errorf("LOG_KEEP_DAYS is not set or invalid: %v", err))
 		}
 
 		logDir := os.Getenv("LOG_DIR")
+
+		if logDir == "" {
+			logDir = "storage/logs"
+		}
 
 		if _, err := os.Stat(logDir); os.IsNotExist(err) {
 			err = os.MkdirAll(logDir, 0755)
@@ -54,6 +50,10 @@ func Init() *Logger {
 			logDir,
 			logKeepDays,
 		)
+
+		if err != nil {
+			panic(fmt.Errorf("failed to initialize logger handler: %w", err))
+		}
 
 		slog.SetDefault(slog.New(customHandler))
 

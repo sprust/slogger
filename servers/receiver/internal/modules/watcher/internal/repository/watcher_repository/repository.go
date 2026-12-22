@@ -60,7 +60,7 @@ type MysqlRepository struct {
 // A row whose json will not parse is skipped and logged rather than failing the whole
 // read: one broken watcher must not stop the others from being collected for.
 func (r *MysqlRepository) FindEnabled(ctx context.Context) ([]Watcher, int, error) {
-	db, err := r.conn.DB()
+	db, err := r.conn.DB(ctx)
 
 	if err != nil {
 		return nil, 0, errs.Err(err)

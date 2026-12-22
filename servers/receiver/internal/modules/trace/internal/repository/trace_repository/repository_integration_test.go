@@ -27,7 +27,7 @@ func TestInsertTwiceAndReadTheLatestVersion(t *testing.T) {
 		t.Skip("CLICKHOUSE_URL is not set")
 	}
 
-	repository := NewClickhouseRepository(clickhouse.Get())
+	repository := NewClickhouseRepository(clickhouse.Get(), "traces")
 
 	ctx := context.Background()
 	serviceId := 4_000_000_000 - int(time.Now().Unix()%1_000_000)

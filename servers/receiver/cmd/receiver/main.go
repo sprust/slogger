@@ -11,6 +11,8 @@ import (
 	"slogger/internal/config"
 	"slogger/internal/modules/trace_metric"
 	"slogger/internal/modules/watcher"
+	"slogger/internal/platform/mongodb"
+	"slogger/internal/platform/mysql"
 	"slogger/pkg/foundation/app"
 	"time"
 
@@ -65,8 +67,23 @@ func main() {
 		},
 	)
 
-	if err != nil {
+	closeConnections()
+
+	if err != nil && !app.IsOnlyShutdownTimeout(err) {
 		panic(err)
+	}
+}
+
+func closeConnections() {
+	if err := mysql.Get().Close(); err != nil {
+		slog.Error("Failed to close mysql connection: " + err.Error())
+	}
+
+	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	if err := mongodb.Get().Close(closeCtx); err != nil {
+		slog.Error("Failed to close mongodb connection: " + err.Error())
 	}
 }
 
@@ -124,9 +141,20 @@ func saveStats(socketServer *socket_server.Server, transporterServer *traces_tra
 		return
 	}
 
-	err = os.WriteFile("storage/stats.json", jsonData, 0644)
+	if err := os.MkdirAll("storage", 0755); err != nil {
+		slog.Error("Failed to create storage directory: " + err.Error())
 
-	if err != nil {
-		slog.Error("Failed to write stats to storage/stats.json: " + err.Error())
+		return
+	}
+
+	tmpPath := "storage/stats.json.tmp"
+	if err := os.WriteFile(tmpPath, jsonData, 0644); err != nil {
+		slog.Error("Failed to write stats to " + tmpPath + ": " + err.Error())
+
+		return
+	}
+
+	if err := os.Rename(tmpPath, "storage/stats.json"); err != nil {
+		slog.Error("Failed to rename stats to storage/stats.json: " + err.Error())
 	}
 }

@@ -22,7 +22,7 @@ func NewMysqlServiceRepository(conn *mysql.Connection, table string) *MysqlServi
 }
 
 func (s *MysqlServiceRepository) FindIdByToken(ctx context.Context, apiToken string) (int, error) {
-	db, err := s.conn.DB()
+	db, err := s.conn.DB(ctx)
 
 	if err != nil {
 		return 0, err

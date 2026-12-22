@@ -32,15 +32,27 @@ type mysql struct {
 
 func Get() Config {
 	once.Do(func() {
+		tableServices := os.Getenv("MYSQL_TABLE_SERVICES")
+
+		if tableServices == "" {
+			tableServices = "services"
+		}
+
+		tableWatchers := os.Getenv("MYSQL_TABLE_WATCHERS")
+
+		if tableWatchers == "" {
+			tableWatchers = "watchers"
+		}
+
 		instance = &mysql{
 			host:           os.Getenv("MYSQL_HOST"),
 			port:           os.Getenv("MYSQL_PORT"),
 			database:       os.Getenv("MYSQL_DATABASE"),
 			username:       os.Getenv("MYSQL_USERNAME"),
 			password:       os.Getenv("MYSQL_PASSWORD"),
-			maxConnections: 0,
-			tableServices:  os.Getenv("MYSQL_TABLE_SERVICES"),
-			tableWatchers:  os.Getenv("MYSQL_TABLE_WATCHERS"),
+			maxConnections: 10,
+			tableServices:  tableServices,
+			tableWatchers:  tableWatchers,
 		}
 	})
 

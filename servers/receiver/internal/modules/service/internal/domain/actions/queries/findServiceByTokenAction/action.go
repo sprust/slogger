@@ -3,58 +3,50 @@ package findServiceByTokenAction
 import (
 	"context"
 	"slogger/internal/modules/service/internal/deps"
+	"slogger/internal/modules/service/internal/domain/services/tokenCache"
 	"slogger/internal/modules/service/internal/errors"
 	"slogger/internal/modules/service/internal/repository"
 	"sync"
-	"time"
 )
 
 var once sync.Once
 var instance *Action
 
-const tokenCacheTtl = 30 * time.Second
-
-type cacheEntry struct {
-	serviceId int
-	expiresAt time.Time
-}
-
 type Action struct {
 	repository repository.ServiceRepository
-
-	cache      map[string]cacheEntry
-	cacheMutex sync.RWMutex
+	cache      *tokenCache.Cache
 }
 
 func Get() *Action {
 	once.Do(func() {
 		instance = New(
 			deps.Get().ServiceRepository,
+			tokenCache.Get(),
 		)
 	})
 
 	return instance
 }
 
-func New(repository repository.ServiceRepository) *Action {
+func New(repository repository.ServiceRepository, cache *tokenCache.Cache) *Action {
+	if cache == nil {
+		cache = tokenCache.New(tokenCache.DefaultTtl)
+	}
+
 	return &Action{
 		repository: repository,
-		cache:      make(map[string]cacheEntry),
+		cache:      cache,
 	}
 }
 
 func (a *Action) Handle(ctx context.Context, token string) (int, errors.Error) {
-	a.cacheMutex.RLock()
-
-	if entry, exists := a.cache[token]; exists {
-		if time.Now().Before(entry.expiresAt) {
-			a.cacheMutex.RUnlock()
-
-			return entry.serviceId, nil
-		}
+	if token == "" {
+		return 0, errors.NotFoundByToken("")
 	}
 
-	a.cacheMutex.RUnlock()
+	if serviceId, found := a.cache.Find(token); found {
+		return serviceId, nil
+	}
 
 	serviceId, err := a.repository.FindIdByToken(ctx, token)
 
@@ -66,13 +58,7 @@ func (a *Action) Handle(ctx context.Context, token string) (int, errors.Error) {
 		return 0, errors.NotFoundByToken(token)
 	}
 
-	a.cacheMutex.Lock()
-	defer a.cacheMutex.Unlock()
-
-	a.cache[token] = cacheEntry{
-		serviceId: serviceId,
-		expiresAt: time.Now().Add(tokenCacheTtl),
-	}
+	a.cache.Set(token, serviceId)
 
 	return serviceId, nil
 }

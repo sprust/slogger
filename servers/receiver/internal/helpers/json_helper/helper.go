@@ -1,6 +1,9 @@
 package json_helper
 
-import "bytes"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // IsNullJson says whether raw holds no value: nothing at all, or null.
 func IsNullJson(raw []byte) bool {
@@ -25,9 +28,9 @@ func IsEmptyJson(raw []byte) bool {
 	return len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
 }
 
-// IsObjectJson says whether raw holds a JSON object, the only shape the JSON column takes.
+// IsObjectJson says whether raw holds a valid JSON object, the only shape the JSON column takes.
 func IsObjectJson(raw []byte) bool {
 	trimmed := bytes.TrimSpace(raw)
 
-	return len(trimmed) > 0 && trimmed[0] == '{'
+	return len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' && json.Valid(trimmed)
 }

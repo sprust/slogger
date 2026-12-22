@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	traceEntities "slogger/internal/modules/trace/entities"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -377,7 +379,69 @@ func TestNestedTagsLeaveTheRepositoryAsPlainValues(t *testing.T) {
 		t.Fatalf("stored array or id leaked into tags: %#v", nested)
 	}
 
-	if count := values[1].(map[string]interface{})["count"]; count != float64(2) {
+	if count := values[1].(map[string]interface{})["count"]; count != int32(2) {
 		t.Fatalf("unexpected normalized count: %#v", count)
+	}
+}
+
+func TestAsInterfacesPreservesValidTagsBesideNonJsonAndDateTime(t *testing.T) {
+	when := primitive.NewDateTimeFromTime(time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC))
+	tags := asInterfaces(bson.A{"valid", math.NaN(), when})
+
+	if len(tags) != 3 || tags[0] != "valid" {
+		t.Fatalf("valid tag was lost: %#v", tags)
+	}
+
+	if _, isString := tags[2].(string); isString {
+		t.Fatalf("primitive.DateTime should stay time.Time, not string: %#v", tags[2])
+	}
+	if _, isTime := tags[2].(time.Time); !isTime {
+		t.Fatalf("primitive.DateTime leaked driver type: %T", tags[2])
+	}
+}
+
+func TestCreatingFromDocIgnoresExplicitNullOptionalFields(t *testing.T) {
+	doc := bson.M{
+		"tp":   "http",
+		"st":   "started",
+		"ptid": nil,
+		"dur":  nil,
+		"mem":  nil,
+		"cpu":  nil,
+	}
+
+	trace := creatingFromDoc(doc, "trace-1", traceEntities.Data{})
+
+	if trace.ParentTraceId != nil || trace.Duration != nil || trace.Memory != nil || trace.Cpu != nil {
+		t.Fatalf("explicit nulls became non-nil fields: %+v", trace)
+	}
+}
+
+func TestAsIntRejectsNonFiniteAndOverflowingFloats(t *testing.T) {
+	for _, value := range []interface{}{math.NaN(), math.Inf(1), math.Inf(-1), 1e20, -1e20} {
+		if got, ok := asInt(value); ok {
+			t.Fatalf("asInt(%v) = %d, want refusal", value, got)
+		}
+	}
+}
+
+func TestAsFloat64HandlesLargeDecimal128WithoutNaN(t *testing.T) {
+	bigDec, err := primitive.ParseDecimal128("1234567890123456789012345.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := asFloat64(bigDec)
+	if math.IsNaN(got) || math.IsInf(got, 0) || got < 1e24 {
+		t.Fatalf("unexpected Decimal128 conversion: %v", got)
+	}
+
+	zeroExp, err := primitive.ParseDecimal128("0E+500")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if z := asFloat64(zeroExp); math.IsNaN(z) || z != 0 {
+		t.Fatalf("0E+500 produced %v, want 0", z)
 	}
 }

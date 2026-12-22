@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"slogger/internal/config"
 	"slogger/internal/modules/trace/internal/repository/pending_trace_repository"
 	"slogger/internal/modules/trace/internal/repository/trace_repository"
 	"slogger/internal/platform/clickhouse"
@@ -21,9 +22,11 @@ func Get() *Deps {
 		instance = &Deps{
 			TraceRepository: trace_repository.NewClickhouseRepository(
 				clickhouse.Get(),
+				config.Get().Clickhouse().TableTraces(),
 			),
 			PendingTraceRepository: pending_trace_repository.NewMongoRepository(
 				mongodb.Get(),
+				config.Get().Mongodb().CollectionPendingTraces(),
 			),
 		}
 	})

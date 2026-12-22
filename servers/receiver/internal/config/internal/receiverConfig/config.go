@@ -20,10 +20,18 @@ type receiver struct {
 	transporterBatchSize int
 }
 
+const defaultSocketPort = "9030"
+
 func Get() Config {
 	once.Do(func() {
+		socketPort := os.Getenv("SOCKET_PORT")
+
+		if socketPort == "" {
+			socketPort = defaultSocketPort
+		}
+
 		instance = &receiver{
-			socketPort:           os.Getenv("SOCKET_PORT"),
+			socketPort:           socketPort,
 			transporterBatchSize: transporterBatchSizeFromEnv(),
 		}
 	})

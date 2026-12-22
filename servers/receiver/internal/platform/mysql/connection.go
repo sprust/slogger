@@ -1,12 +1,22 @@
 package mysql
 
 import (
+	"context"
+	"net"
 	"slogger/internal/config"
 	"slogger/pkg/foundation/errs"
 	"sync"
+	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
+)
+
+const (
+	dialTimeout     = 5 * time.Second
+	ioTimeout       = 10 * time.Second
+	connMaxLifetime = 5 * time.Minute
+	connMaxIdleTime = 2 * time.Minute
 )
 
 var instance *Connection
@@ -21,7 +31,7 @@ type Connection struct {
 	maxConnections int
 
 	db    *sqlx.DB
-	mutex sync.Mutex
+	mutex sync.RWMutex
 }
 
 func Get() *Connection {
@@ -59,7 +69,29 @@ func New(
 	}
 }
 
-func (c *Connection) DB() (*sqlx.DB, error) {
+func (c *Connection) dsn() string {
+	cfg := mysqldriver.NewConfig()
+	cfg.User = c.username
+	cfg.Passwd = c.password
+	cfg.Net = "tcp"
+	cfg.Addr = net.JoinHostPort(c.host, c.port)
+	cfg.DBName = c.database
+	cfg.Timeout = dialTimeout
+	cfg.ReadTimeout = ioTimeout
+	cfg.WriteTimeout = ioTimeout
+
+	return cfg.FormatDSN()
+}
+
+func (c *Connection) DB(ctx context.Context) (*sqlx.DB, error) {
+	c.mutex.RLock()
+	db := c.db
+	c.mutex.RUnlock()
+
+	if db != nil {
+		return db, nil
+	}
+
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
@@ -67,16 +99,19 @@ func (c *Connection) DB() (*sqlx.DB, error) {
 		return c.db, nil
 	}
 
-	db, err := sqlx.Connect(
-		"mysql",
-		c.username+":"+c.password+"@tcp("+c.host+":"+c.port+")/"+c.database,
-	)
+	db, err := sqlx.ConnectContext(ctx, "mysql", c.dsn())
 
 	if err != nil {
 		return nil, errs.Err(err)
 	}
 
-	db.SetMaxOpenConns(c.maxConnections)
+	if c.maxConnections > 0 {
+		db.SetMaxOpenConns(c.maxConnections)
+		db.SetMaxIdleConns(min(c.maxConnections, 4))
+	}
+
+	db.SetConnMaxLifetime(connMaxLifetime)
+	db.SetConnMaxIdleTime(connMaxIdleTime)
 
 	c.db = db
 
@@ -89,12 +124,11 @@ func (c *Connection) Close() error {
 
 	if c.db != nil {
 		err := c.db.Close()
+		c.db = nil
 
 		if err != nil {
 			return errs.Err(err)
 		}
-
-		c.db = nil
 	}
 
 	return nil

@@ -3,7 +3,6 @@ package socket_server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,11 +10,10 @@ import (
 	"slogger/internal/modules/buffer"
 	"slogger/internal/modules/service"
 	"slogger/pkg/foundation/errs"
+	"sync"
 	"sync/atomic"
 	"time"
 )
-
-// TODO: graceful shutdown. check activeHandlingCount dont work.
 
 // maxConcurrentHandlings bounds message-handling goroutines: when the limit is
 // reached, connection loops block before reading the next message, creating
@@ -26,6 +24,10 @@ const maxConcurrentHandlings = 512
 // transport no longer applies a read deadline to idle connections, so this is
 // what keeps dead ones from accumulating.
 const keepAlivePeriod = 30 * time.Second
+
+// authReadTimeout bounds how long a newly accepted connection may sit without sending
+// its initial authentication payload.
+const authReadTimeout = 15 * time.Second
 
 type Server struct {
 	servContext            context.Context
@@ -41,6 +43,9 @@ type Server struct {
 	activeHandlingCount    atomic.Int64
 	handlingSemaphore      chan struct{}
 	closing                atomic.Bool
+
+	connsMu     sync.Mutex
+	activeConns map[net.Conn]struct{}
 
 	// Closed once stop() has finished letting go of everything it holds. Run waits on it
 	// rather than returning the moment Accept fails, which is only the first thing stop()
@@ -74,6 +79,7 @@ func New(network string, address string) *Server {
 		totalHandlingCount:     atomic.Uint64{},
 		activeHandlingCount:    atomic.Int64{},
 		handlingSemaphore:      make(chan struct{}, maxConcurrentHandlings),
+		activeConns:            make(map[net.Conn]struct{}),
 		stopped:                make(chan struct{}),
 	}
 }
@@ -89,11 +95,14 @@ func (s *Server) Run(ctx context.Context) error {
 
 	s.listener = listener
 
-	go func() {
-		select {
-		case <-ctx.Done():
-			slog.Warn("Shutting down [socket server] by context")
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
 
+	go func() {
+		<-runCtx.Done()
+
+		if ctx.Err() != nil {
+			slog.Warn("Shutting down [socket server] by context")
 			s.stop()
 		}
 	}()
@@ -104,12 +113,6 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil {
 			if s.closing.Load() {
 				break
-			}
-
-			var ne net.Error
-
-			if errors.As(err, &ne) && ne.Temporary() {
-				continue
 			}
 
 			return errs.Err(err)
@@ -123,31 +126,52 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}
 
+		s.trackConn(conn)
 		s.totalConnectionsCount.Add(1)
 		s.activeConnectionsCount.Add(1)
 
 		go func() {
 			defer s.activeConnectionsCount.Add(-1)
+			defer s.untrackConn(conn)
 
 			err := s.handleConnection(conn)
 
-			if err != nil {
+			if err != nil && !s.closing.Load() {
 				slog.Error(err.Error())
 			}
 		}()
 	}
 
-	// stop() waits for the connections still being handled before it closes the listener,
-	// so Accept cannot fail until that drain is over — and what is left after it is the
-	// context and the service connection. Waiting here is what makes a returned Run mean a
-	// server that has finished rather than one that has stopped listening. The cost is
-	// that a handler wedged on the database holds Run as well, and then main's ten-second
-	// deadline is what ends the process.
 	if s.closing.Load() {
 		<-s.stopped
 	}
 
 	return nil
+}
+
+func (s *Server) trackConn(conn net.Conn) {
+	s.connsMu.Lock()
+	s.activeConns[conn] = struct{}{}
+	s.connsMu.Unlock()
+}
+
+func (s *Server) untrackConn(conn net.Conn) {
+	s.connsMu.Lock()
+	delete(s.activeConns, conn)
+	s.connsMu.Unlock()
+}
+
+func (s *Server) closeActiveConns() {
+	s.connsMu.Lock()
+	conns := make([]net.Conn, 0, len(s.activeConns))
+	for conn := range s.activeConns {
+		conns = append(conns, conn)
+	}
+	s.connsMu.Unlock()
+
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
 }
 
 func (s *Server) handleConnection(conn net.Conn) error {
@@ -167,7 +191,7 @@ func (s *Server) handleConnection(conn net.Conn) error {
 		return nil
 	}
 
-	authPayload, err := tr.Read()
+	authPayload, err := tr.ReadWithTimeout(authReadTimeout)
 
 	if err != nil {
 		return errs.Err(err)
@@ -179,18 +203,16 @@ func (s *Server) handleConnection(conn net.Conn) error {
 
 	var authMsg transport.AuthMessage
 
-	err = json.Unmarshal(authPayload, &authMsg)
+	if err := json.Unmarshal(authPayload, &authMsg); err != nil {
+		_ = tr.Write("invalid auth message")
 
-	if err != nil {
-		err = tr.Write("cant parse auth message: " + err.Error())
-
-		return errs.Err(err)
+		return errs.Err(fmt.Errorf("cant parse auth message: %w", err))
 	}
 
 	serviceId, err := s.service.FindIdByToken(s.servContext, authMsg.ApiToken)
 
 	if err != nil {
-		err = tr.Write("error at service searching: " + err.Error())
+		_ = tr.Write("error at service searching")
 
 		return errs.Err(err)
 	}
@@ -230,13 +252,11 @@ func (s *Server) handleConnection(conn net.Conn) error {
 
 			slog.Debug("closing socket server by request. message skipped.")
 
-			err = tr.Write("server_is_closing")
-
-			if err != nil {
+			if err := tr.Write("server_is_closing"); err != nil {
 				return errs.Err(err)
 			}
 
-			continue
+			return nil
 		}
 
 		// Acked while it is already counted, so the drain covers everything a sender
@@ -306,32 +326,33 @@ func (s *Server) GetStats() Stats {
 	}
 }
 
-// stop closes the listener and waits for the connections still being handled.
-//
-// The flag stays raised: Accept fails the moment the listener closes, and the loop in Run
-// reads this to tell a shutdown from a real error. Lowering it again on the way out — as
-// a `defer` here used to — made that a race, and losing it meant Run returning an error
-// and main panicking on a perfectly ordinary SIGTERM.
+// stop closes the listener, waits for in-flight message handlers, and closes active connections.
 func (s *Server) stop() {
 	s.closing.Store(true)
 	defer close(s.stopped)
 
+	var lastLog time.Time
+
 	for {
 		activeHandlingCount := s.activeHandlingCount.Load()
 
-		if activeHandlingCount > 0 {
-			slog.Warn(fmt.Sprintf("Waiting for [%d] handling to finish...", activeHandlingCount))
-
-			time.Sleep(1 * time.Second)
-		} else {
+		if activeHandlingCount <= 0 {
 			break
 		}
+
+		if lastLog.IsZero() || time.Since(lastLog) >= time.Second {
+			slog.Warn(fmt.Sprintf("Waiting for [%d] handling to finish...", activeHandlingCount))
+			lastLog = time.Now()
+		}
+
+		time.Sleep(50 * time.Millisecond)
 	}
 
 	if s.listener != nil {
 		_ = s.listener.Close()
 	}
 
+	s.closeActiveConns()
 	s.servCancel()
 
 	slog.Warn("Socket server stopped")

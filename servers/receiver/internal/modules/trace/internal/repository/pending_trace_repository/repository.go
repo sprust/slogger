@@ -78,10 +78,14 @@ type MongoRepository struct {
 	collectionName string
 }
 
-func NewMongoRepository(conn *mongodb.Connection) *MongoRepository {
+func NewMongoRepository(conn *mongodb.Connection, collectionName string) *MongoRepository {
+	if collectionName == "" {
+		collectionName = collection
+	}
+
 	return &MongoRepository{
 		conn:           conn,
-		collectionName: collection,
+		collectionName: collectionName,
 	}
 }
 
@@ -111,7 +115,10 @@ func (r *MongoRepository) FindMany(ctx context.Context, ids []string) (map[strin
 	}
 
 	defer func() {
-		_ = cursor.Close(ctx)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+
+		_ = cursor.Close(closeCtx)
 	}()
 
 	for cursor.Next(ctx) {

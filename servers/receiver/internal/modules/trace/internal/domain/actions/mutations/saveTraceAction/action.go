@@ -8,6 +8,7 @@ import (
 	"slogger/internal/helpers/json_helper"
 	"slogger/internal/modules/trace/entities"
 	"slogger/internal/modules/trace/internal/deps"
+	"slogger/internal/modules/trace/internal/errors"
 	"slogger/internal/modules/trace/internal/repository/pending_trace_repository"
 	"slogger/internal/modules/trace/internal/repository/trace_repository"
 	"slogger/internal/modules/trace_metric"
@@ -30,13 +31,38 @@ const startedStatus = "started"
 var instance *Action
 var once sync.Once
 
+type WatcherReporter interface {
+	AddTrace(
+		serviceId int,
+		traceId string,
+		traceType string,
+		tags []string,
+		status string,
+		duration *float64,
+		loggedAt time.Time,
+		isNew bool,
+	)
+}
+
+type TraceMetricReporter interface {
+	AddTrace(
+		serviceId int,
+		traceType string,
+		loggedAt time.Time,
+		receivedAt time.Time,
+		storedAt time.Time,
+	)
+}
+
 func Get() *Action {
 	once.Do(func() {
 		dependencies := deps.Get()
 
-		instance = New(
+		instance = NewWithReporters(
 			dependencies.TraceRepository,
 			dependencies.PendingTraceRepository,
+			watcher.Get(),
+			trace_metric.Get(),
 		)
 	})
 
@@ -44,15 +70,28 @@ func Get() *Action {
 }
 
 func New(store trace_repository.Repository, pending pending_trace_repository.Repository) *Action {
+	return NewWithReporters(store, pending, nil, nil)
+}
+
+func NewWithReporters(
+	store trace_repository.Repository,
+	pending pending_trace_repository.Repository,
+	watcherReporter WatcherReporter,
+	traceMetricReporter TraceMetricReporter,
+) *Action {
 	return &Action{
-		store:   store,
-		pending: pending,
+		store:       store,
+		pending:     pending,
+		watcher:     watcherReporter,
+		traceMetric: traceMetricReporter,
 	}
 }
 
 type Action struct {
-	store   trace_repository.Repository
-	pending pending_trace_repository.Repository
+	store       trace_repository.Repository
+	pending     pending_trace_repository.Repository
+	watcher     WatcherReporter
+	traceMetric TraceMetricReporter
 }
 
 type batchTrace struct {
@@ -81,14 +120,26 @@ type batchTrace struct {
 // Read the stored trace only when an update finds no pending trace or only a done mark.
 //
 // Saving must tolerate repeated writes: a batch can be retried after a partial failure.
-func (s *Action) Handle(ctx context.Context, batch map[int]*entities.ServiceTraces) (entities.Result, error) {
+func (s *Action) Handle(ctx context.Context, batch map[int]*entities.ServiceTraces) (entities.Result, errors.Error) {
 	result := entities.Result{Failed: map[int]map[string]bool{}}
 
 	items := make([]batchTrace, 0)
 	ids := make([]string, 0)
 
 	for serviceId, serviceTraces := range batch {
+		if serviceTraces == nil {
+			continue
+		}
+
 		for traceId, traces := range serviceTraces.Items() {
+			if traces == nil {
+				slog.Error("trace " + traceId + " of service " + strconv.Itoa(serviceId) + " is nil")
+
+				markFailed(result.Failed, serviceId, traceId)
+
+				continue
+			}
+
 			loggedAt, ok := loggedAtOf(traces)
 
 			if !ok {
@@ -124,7 +175,7 @@ func (s *Action) Handle(ctx context.Context, batch map[int]*entities.ServiceTrac
 	pendingTraces, err := s.pending.FindMany(ctx, ids)
 
 	if err != nil {
-		return entities.Result{}, errs.Err(err)
+		return entities.Result{}, errors.Internal(errs.Err(err))
 	}
 
 	fallbackKeys := make([]entities.Key, 0)
@@ -154,7 +205,7 @@ func (s *Action) Handle(ctx context.Context, batch map[int]*entities.ServiceTrac
 	existing, err := s.store.FindExisting(ctx, fallbackKeys)
 
 	if err != nil {
-		return entities.Result{}, errs.Err(err)
+		return entities.Result{}, errors.Internal(errs.Err(err))
 	}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -213,15 +264,15 @@ func (s *Action) Handle(ctx context.Context, batch map[int]*entities.ServiceTrac
 	}
 
 	if err := s.store.Insert(ctx, rows); err != nil {
-		return entities.Result{}, errs.Err(err)
+		return entities.Result{}, errors.Internal(errs.Err(err))
 	}
 
 	if err := s.pending.Apply(ctx, save, forget, now); err != nil {
-		return entities.Result{}, errs.Err(err)
+		return entities.Result{}, errors.Internal(errs.Err(err))
 	}
 
 	for _, item := range merged {
-		report(item, now)
+		s.report(item, now)
 	}
 
 	result.Saved = len(items)
@@ -468,20 +519,22 @@ func mergeTrace(
 // From here rather than from the socket server because this is the only point that has
 // the whole trace: an updating message carries no type, and the merge has just restored
 // it. And only after the insert, so that a batch tried again is not counted twice.
-func report(item mergedTrace, now time.Time) {
-	watcher.Get().AddTrace(
-		item.row.ServiceId,
-		item.row.TraceId,
-		item.row.Type,
-		item.tags,
-		item.row.Status,
-		item.newDuration,
-		item.loggedAt,
-		item.countsAsNew,
-	)
+func (s *Action) report(item mergedTrace, now time.Time) {
+	if s.watcher != nil {
+		s.watcher.AddTrace(
+			item.row.ServiceId,
+			item.row.TraceId,
+			item.row.Type,
+			item.tags,
+			item.row.Status,
+			item.newDuration,
+			item.loggedAt,
+			item.countsAsNew,
+		)
+	}
 
-	if item.countsAsNew {
-		trace_metric.Get().AddTrace(
+	if item.countsAsNew && s.traceMetric != nil {
+		s.traceMetric.AddTrace(
 			item.row.ServiceId,
 			item.row.Type,
 			item.loggedAt,

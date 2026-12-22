@@ -37,7 +37,7 @@ export const en: LandingText = {
         paragraphs: [
             'Intake and writing are separated to withstand load spikes. The Go receiver accepts messages over TCP and puts them into a MongoDB buffer as create and update operations. The transporter takes batches of up to 5000 records from the buffer and writes each batch with one insert into the ClickHouse traces table.',
             'A trace can arrive in halves: a create when the operation starts and an update when it finishes. A half waiting for its pair stays in the pendingTraces collection for up to 3 hours after its last write. Halves are merged without reading ClickHouse.',
-            'If a store is unavailable, the batch is retried as it is with a pause from 1 to 30 seconds, and the attempts of its records are not spent. A record that failed 5 attempts is moved to the invalid trace buffer and kept there for 3 days.',
+            'If writing a batch fails, it is retried with a pause from 1 to 30 seconds under the same attempt limit for all failures, including storage outages. A record that failed 5 attempts is moved to the invalid trace buffer and kept there for 3 days.',
         ],
         nodes: {
             client: 'Client: any application with a TCP socket',

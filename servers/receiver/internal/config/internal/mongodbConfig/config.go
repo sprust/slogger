@@ -16,6 +16,7 @@ type Config interface {
 	DatabaseTraces() string
 	CollectionBuffer() string
 	CollectionInvalidBuffer() string
+	CollectionPendingTraces() string
 	CollectionTraceMetrics() string
 	CollectionWatcherTimelines() string
 }
@@ -28,12 +29,31 @@ type mongodb struct {
 	databaseTraces             string
 	collectionBuffer           string
 	collectionInvalidBuffer    string
+	collectionPendingTraces    string
 	collectionTraceMetrics     string
 	collectionWatcherTimelines string
 }
 
 func Get() Config {
 	once.Do(func() {
+		collectionBuffer := os.Getenv("MONGODB_COLL_BUFFER")
+
+		if collectionBuffer == "" {
+			collectionBuffer = "buffer"
+		}
+
+		collectionInvalidBuffer := os.Getenv("MONGODB_COLL_INVALID_BUFFER")
+
+		if collectionInvalidBuffer == "" {
+			collectionInvalidBuffer = "invalidBuffer"
+		}
+
+		collectionPendingTraces := os.Getenv("MONGODB_COLL_PENDING_TRACES")
+
+		if collectionPendingTraces == "" {
+			collectionPendingTraces = "pendingTraces"
+		}
+
 		collectionTraceMetrics := os.Getenv("MONGODB_COLL_TRACE_METRICS")
 
 		if collectionTraceMetrics == "" {
@@ -52,8 +72,9 @@ func Get() Config {
 			username:                   os.Getenv("MONGODB_USERNAME"),
 			password:                   os.Getenv("MONGODB_PASSWORD"),
 			databaseTraces:             os.Getenv("MONGODB_DB_TRACES"),
-			collectionBuffer:           os.Getenv("MONGODB_COLL_BUFFER"),
-			collectionInvalidBuffer:    os.Getenv("MONGODB_COLL_INVALID_BUFFER"),
+			collectionBuffer:           collectionBuffer,
+			collectionInvalidBuffer:    collectionInvalidBuffer,
+			collectionPendingTraces:    collectionPendingTraces,
 			collectionTraceMetrics:     collectionTraceMetrics,
 			collectionWatcherTimelines: collectionWatcherTimelines,
 		}
@@ -88,6 +109,10 @@ func (c *mongodb) CollectionBuffer() string {
 
 func (c *mongodb) CollectionInvalidBuffer() string {
 	return c.collectionInvalidBuffer
+}
+
+func (c *mongodb) CollectionPendingTraces() string {
+	return c.collectionPendingTraces
 }
 
 func (c *mongodb) CollectionTraceMetrics() string {

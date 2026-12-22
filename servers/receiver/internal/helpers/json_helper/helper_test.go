@@ -29,12 +29,14 @@ func TestWhatCountsAsEmpty(t *testing.T) {
 
 func TestWhatCountsAsAnObject(t *testing.T) {
 	cases := map[string]bool{
-		`{"a":1}`: true,
-		` {}`:     true,
-		`[{}]`:    false,
-		`"{"`:     false,
-		`null`:    false,
-		``:        false,
+		`{"a":1}`:   true,
+		` {}`:       true,
+		`[{}]`:      false,
+		`"{"`:       false,
+		`{"broken"`: false,
+		`{invalid}`: false,
+		`null`:      false,
+		``:          false,
 	}
 
 	for raw, expected := range cases {

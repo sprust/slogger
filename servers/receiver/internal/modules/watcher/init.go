@@ -6,7 +6,6 @@ import (
 	"slogger/internal/modules/watcher/internal/domain/actions/mutations/flushWatcherAction"
 	"slogger/internal/modules/watcher/internal/domain/actions/mutations/reloadWatcherAction"
 	"slogger/internal/modules/watcher/internal/domain/actions/mutations/runWatcherAction"
-	"slogger/internal/modules/watcher/internal/errors"
 	"sync"
 	"time"
 )
@@ -38,12 +37,20 @@ func (s *Watcher) Run(ctx context.Context) {
 	s.runAction.Handle(ctx)
 }
 
-func (s *Watcher) Reload(ctx context.Context) errors.Error {
-	return s.reloadAction.Handle(ctx)
+func (s *Watcher) Reload(ctx context.Context) error {
+	if err := s.reloadAction.Handle(ctx); err != nil {
+		return err
+	}
+
+	return nil
 }
 
-func (s *Watcher) Flush(ctx context.Context, all bool) errors.Error {
-	return s.flushAction.Handle(ctx, all)
+func (s *Watcher) Flush(ctx context.Context, all bool) error {
+	if err := s.flushAction.Handle(ctx, all); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func (s *Watcher) AddTrace(

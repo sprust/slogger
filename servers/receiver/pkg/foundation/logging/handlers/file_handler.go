@@ -18,17 +18,30 @@ type FileHandler struct {
 	logKeepDays        int
 	initFileMutex      sync.Mutex
 	currentLogFileName string
+	closed             bool
+	stopCleanup        chan struct{}
+	stopOnce           sync.Once
+	cleanupDone        chan struct{}
 }
 
 func NewFileHandler(logDirPath string, logKeepDays int) (*FileHandler, error) {
-	h := &FileHandler{
-		logDirPath:  strings.Trim(logDirPath, "/"),
-		logKeepDays: logKeepDays,
+	if logKeepDays < 0 {
+		logKeepDays = 0
 	}
 
-	err := h.freshFileHandler()
+	h := &FileHandler{
+		logDirPath:  filepath.Clean(logDirPath),
+		logKeepDays: logKeepDays,
+		stopCleanup: make(chan struct{}),
+		cleanupDone: make(chan struct{}),
+	}
+
+	h.initFileMutex.Lock()
+	err := h.ensureFileLocked()
+	h.initFileMutex.Unlock()
 
 	if err != nil {
+		close(h.cleanupDone)
 		return nil, err
 	}
 
@@ -38,15 +51,20 @@ func NewFileHandler(logDirPath string, logKeepDays int) (*FileHandler, error) {
 }
 
 func (h *FileHandler) Handle(_ context.Context, r slog.Record) error {
-	err := h.freshFileHandler()
+	msg := makeMessageByRecord(r) + "\n"
 
-	if err != nil {
+	h.initFileMutex.Lock()
+	defer h.initFileMutex.Unlock()
+
+	if h.closed {
+		return nil
+	}
+
+	if err := h.ensureFileLocked(); err != nil {
 		return errs.Err(err)
 	}
 
-	msg := makeMessageByRecord(r) + "\n"
-
-	_, err = h.logFile.WriteString(msg)
+	_, err := h.logFile.WriteString(msg)
 
 	return errs.Err(err)
 }
@@ -66,27 +84,32 @@ func (h *FileHandler) WithGroup(_ string) slog.Handler {
 func (h *FileHandler) Close() error {
 	slog.Warn("Closing log file")
 
+	h.stopOnce.Do(func() {
+		close(h.stopCleanup)
+	})
+
+	<-h.cleanupDone
+
 	h.initFileMutex.Lock()
 	defer h.initFileMutex.Unlock()
 
+	h.closed = true
+	h.currentLogFileName = ""
+
 	if h.logFile != nil {
-		return errs.Err(h.logFile.Close())
+		err := h.logFile.Close()
+		h.logFile = nil
+
+		return errs.Err(err)
 	}
 
 	return nil
 }
 
-func (h *FileHandler) freshFileHandler() error {
+func (h *FileHandler) ensureFileLocked() error {
 	actualLogFileName := h.makeLogFileName(time.Now())
 
-	if actualLogFileName == h.currentLogFileName {
-		return nil
-	}
-
-	h.initFileMutex.Lock()
-	defer h.initFileMutex.Unlock()
-
-	if actualLogFileName == h.currentLogFileName {
+	if h.logFile != nil && actualLogFileName == h.currentLogFileName {
 		return nil
 	}
 
@@ -98,16 +121,14 @@ func (h *FileHandler) freshFileHandler() error {
 		return errs.Err(err)
 	}
 
-	if h.logFile != nil {
-		_ = h.logFile.Close()
-	}
-
 	logFile, err := os.OpenFile(filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0666)
 
 	if err != nil {
-		slog.Error("Failed to open log file: " + err.Error())
-
 		return errs.Err(err)
+	}
+
+	if h.logFile != nil {
+		_ = h.logFile.Close()
 	}
 
 	h.logFile = logFile
@@ -118,58 +139,72 @@ func (h *FileHandler) freshFileHandler() error {
 
 func (h *FileHandler) deleteOldFiles() {
 	go func() {
+		defer close(h.cleanupDone)
+
 		for {
-			var currentLogFilePaths []string
+			wait := h.cleanupOnce()
 
-			filesInLogDir, err := os.ReadDir(h.logDirPath)
+			timer := time.NewTimer(wait)
 
-			if err != nil {
-				slog.Error("Failed to read log directory: " + err.Error())
-
-				time.Sleep(1 * time.Minute)
+			select {
+			case <-h.stopCleanup:
+				timer.Stop()
 
 				return
+			case <-timer.C:
 			}
-
-			for _, file := range filesInLogDir {
-				if !file.IsDir() && strings.HasSuffix(file.Name(), ".log") {
-					currentLogFilePaths = append(currentLogFilePaths, filepath.Join(h.logDirPath, file.Name()))
-				}
-			}
-
-			keepDays := h.logKeepDays + 1
-
-			var expectedFilePaths []string
-
-			for i := 0; i < keepDays; i++ {
-				expectedFilePaths = append(
-					expectedFilePaths,
-					filepath.Join(
-						h.logDirPath,
-						h.makeLogFileName(time.Now().AddDate(0, 0, -i)),
-					),
-				)
-			}
-
-			for _, currentLogFilePath := range currentLogFilePaths {
-				if slices.Index(expectedFilePaths, currentLogFilePath) != -1 {
-					continue
-				}
-
-				err = os.Remove(currentLogFilePath)
-
-				if err != nil {
-					slog.Error("Failed to remove old log file: " + currentLogFilePath + ": " + err.Error())
-				} else {
-					slog.Warn("Removed old log file: " + currentLogFilePath)
-				}
-			}
-
-			time.Sleep(1 * time.Hour)
 		}
 	}()
 }
 
-func (h *FileHandler) makeLogFileName(time time.Time) string {
-	return time.Format("2006-01-02") + ".log"
+func (h *FileHandler) cleanupOnce() time.Duration {
+	var currentLogFilePaths []string
+
+	filesInLogDir, err := os.ReadDir(h.logDirPath)
+
+	if err != nil {
+		slog.Error("Failed to read log directory: " + err.Error())
+
+		return 1 * time.Minute
+	}
+
+	for _, file := range filesInLogDir {
+		if !file.IsDir() && strings.HasSuffix(file.Name(), ".log") {
+			currentLogFilePaths = append(currentLogFilePaths, filepath.Join(h.logDirPath, file.Name()))
+		}
+	}
+
+	keepDays := h.logKeepDays + 1
+
+	var expectedFilePaths []string
+
+	for i := 0; i < keepDays; i++ {
+		expectedFilePaths = append(
+			expectedFilePaths,
+			filepath.Join(
+				h.logDirPath,
+				h.makeLogFileName(time.Now().AddDate(0, 0, -i)),
+			),
+		)
+	}
+
+	for _, currentLogFilePath := range currentLogFilePaths {
+		if slices.Index(expectedFilePaths, currentLogFilePath) != -1 {
+			continue
+		}
+
+		err = os.Remove(currentLogFilePath)
+
+		if err != nil {
+			slog.Error("Failed to remove old log file: " + currentLogFilePath + ": " + err.Error())
+		} else {
+			slog.Warn("Removed old log file: " + currentLogFilePath)
+		}
+	}
+
+	return 1 * time.Hour
+}
+
+func (h *FileHandler) makeLogFileName(t time.Time) string {
+	return t.Format("2006-01-02") + ".log"
 }

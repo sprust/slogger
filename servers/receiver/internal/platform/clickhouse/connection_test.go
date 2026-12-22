@@ -52,7 +52,22 @@ func TestSendReturnsServerErrorMessage(t *testing.T) {
 	})
 
 	_, err := connection.Send(context.Background(), nil, nil, "")
-	if err == nil || err.Error() != "Code: 241. DB::Exception: memory limit exceeded" {
+	if err == nil || err.Error() != "clickhouse HTTP 500: Code: 241. DB::Exception: memory limit exceeded" {
 		t.Fatalf("server error message was lost: %v", err)
+	}
+}
+
+func TestSendIncludesStatusCodeOnEmptyErrorBody(t *testing.T) {
+	connection := New("http://clickhouse:8123", "traces", "receiver", "test-password")
+	connection.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})
+
+	_, err := connection.Send(context.Background(), nil, nil, "")
+	if err == nil || err.Error() != "clickhouse HTTP 502" {
+		t.Fatalf("expected HTTP status code in error, got: %v", err)
 	}
 }

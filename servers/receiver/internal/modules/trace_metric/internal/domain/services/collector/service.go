@@ -86,7 +86,14 @@ func (s *Service) Flush(ctx context.Context) error {
 		return nil
 	}
 
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushTimeout)
+	timeout := pushTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 
 	if err := s.repository.Push(writeCtx, counts); err != nil {

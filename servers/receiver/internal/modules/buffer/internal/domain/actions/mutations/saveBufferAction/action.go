@@ -6,7 +6,6 @@ import (
 	"slogger/internal/modules/buffer/internal/errors"
 	"slogger/internal/modules/buffer/internal/repository"
 	traceEntities "slogger/internal/modules/trace/entities"
-	"slogger/pkg/foundation/errs"
 	"sync"
 )
 
@@ -40,11 +39,11 @@ func (a *Action) Handle(
 	updating []traceEntities.TraceUpdating,
 ) errors.Error {
 	if err := a.repository.InsertCreatingTraces(ctx, serviceId, creating); err != nil {
-		return errors.Internal(errs.Err(err))
+		return errors.Internal(err)
 	}
 
 	if err := a.repository.InsertUpdatingTraces(ctx, serviceId, updating); err != nil {
-		return errors.Internal(errs.Err(err))
+		return errors.Internal(err)
 	}
 
 	return nil

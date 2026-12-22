@@ -11,6 +11,7 @@ import (
 	traceEntities "slogger/internal/modules/trace/entities"
 	"slogger/internal/platform/mongodb"
 	"slogger/pkg/foundation/errs"
+	"strconv"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -151,7 +152,10 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (*entit
 	}
 
 	defer func(cursor *mongo.Cursor, ctx context.Context) {
-		err := cursor.Close(ctx)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+
+		err := cursor.Close(closeCtx)
 
 		if err != nil {
 			slog.Error(errs.Err(err).Error())
@@ -192,16 +196,16 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (*entit
 
 		serviceId := parsed.serviceId
 
-		if result.Traces[serviceId] == nil {
-			result.Traces[serviceId] = &traceEntities.ServiceTraces{}
-		}
-
 		data, err := readData(cursor.Current, doc)
 
 		if err != nil {
 			invalid = append(invalid, invalidDoc{Doc: doc, Reason: "dt cannot be written as JSON"})
 
 			continue
+		}
+
+		if result.Traces[serviceId] == nil {
+			result.Traces[serviceId] = &traceEntities.ServiceTraces{}
 		}
 
 		if parsed.op == "c" {
@@ -218,22 +222,22 @@ func (r *MongoBufferRepository) FindMany(ctx context.Context, limit int) (*entit
 				ParentLoggedAt: asLoggedAtString(doc["plat"]),
 			}
 
-			if tgs, ok := doc["tgs"]; ok {
+			if tgs, ok := doc["tgs"]; ok && tgs != nil {
 				tgsItems := asInterfaces(tgs)
 				trace.Tags = &tgsItems
 			}
 
-			if dur, ok := doc["dur"]; ok {
+			if dur, ok := doc["dur"]; ok && dur != nil {
 				durFloat := asFloat64(dur)
 				trace.Duration = &durFloat
 			}
 
-			if mem, ok := doc["mem"]; ok {
+			if mem, ok := doc["mem"]; ok && mem != nil {
 				memFloat := asFloat64(mem)
 				trace.Memory = &memFloat
 			}
 
-			if cpu, ok := doc["cpu"]; ok {
+			if cpu, ok := doc["cpu"]; ok && cpu != nil {
 				cpuFloat := asFloat64(cpu)
 				trace.Cpu = &cpuFloat
 			}
@@ -323,7 +327,10 @@ func (r *MongoBufferRepository) MarkFailed(ctx context.Context, ids []string, ma
 	}
 
 	defer func(cursor *mongo.Cursor, ctx context.Context) {
-		if err := cursor.Close(ctx); err != nil {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+
+		if err := cursor.Close(closeCtx); err != nil {
 			slog.Error(errs.Err(err).Error())
 		}
 	}(cursor, ctx)
@@ -709,22 +716,22 @@ func creatingFromDoc(doc bson.M, traceId string, data traceEntities.Data) *trace
 		trace.ReceivedAt = receivedAt.Time().UTC()
 	}
 
-	if ptid, ok := doc["ptid"]; ok {
+	if ptid, ok := doc["ptid"]; ok && ptid != nil {
 		ptidStr := asString(ptid)
 		trace.ParentTraceId = &ptidStr
 	}
 
-	if dur, ok := doc["dur"]; ok {
+	if dur, ok := doc["dur"]; ok && dur != nil {
 		durFloat := asFloat64(dur)
 		trace.Duration = &durFloat
 	}
 
-	if mem, ok := doc["mem"]; ok {
+	if mem, ok := doc["mem"]; ok && mem != nil {
 		memFloat := asFloat64(mem)
 		trace.Memory = &memFloat
 	}
 
-	if cpu, ok := doc["cpu"]; ok {
+	if cpu, ok := doc["cpu"]; ok && cpu != nil {
 		cpuFloat := asFloat64(cpu)
 		trace.Cpu = &cpuFloat
 	}
@@ -750,7 +757,11 @@ func asInt(value interface{}) (int, bool) {
 	case int64:
 		return int(v), true
 	case float64:
-		if v != math.Trunc(v) {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return 0, false
+		}
+
+		if v < float64(math.MinInt) || v >= float64(math.MaxInt) {
 			return 0, false
 		}
 
@@ -777,27 +788,76 @@ func asInterfaces(value interface{}) []interface{} {
 		return []interface{}{}
 	}
 
-	encoded, err := marshalBSONJSON(value)
+	switch items := value.(type) {
+	case primitive.A:
+		result := make([]interface{}, len(items))
+		for index, item := range items {
+			result[index] = normalizeBSONValue(item)
+		}
 
-	if err != nil {
-		slog.Error(errs.Err(err).Error())
+		return result
+	case []interface{}:
+		result := make([]interface{}, len(items))
+		for index, item := range items {
+			result[index] = normalizeBSONValue(item)
+		}
 
-		return []interface{}{}
+		return result
+	default:
+		return []interface{}{normalizeBSONValue(value)}
 	}
+}
 
-	var decoded interface{}
+func normalizeBSONValue(value interface{}) interface{} {
+	switch v := value.(type) {
+	case nil, primitive.Null, primitive.Undefined:
+		return nil
+	case primitive.A:
+		result := make([]interface{}, len(v))
+		for index, item := range v {
+			result[index] = normalizeBSONValue(item)
+		}
 
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		slog.Error(errs.Err(err).Error())
+		return result
+	case []interface{}:
+		result := make([]interface{}, len(v))
+		for index, item := range v {
+			result[index] = normalizeBSONValue(item)
+		}
 
-		return []interface{}{}
+		return result
+	case bson.M:
+		result := make(map[string]interface{}, len(v))
+		for key, item := range v {
+			result[key] = normalizeBSONValue(item)
+		}
+
+		return result
+	case map[string]interface{}:
+		result := make(map[string]interface{}, len(v))
+		for key, item := range v {
+			result[key] = normalizeBSONValue(item)
+		}
+
+		return result
+	case bson.D:
+		result := make(map[string]interface{}, len(v))
+		for _, elem := range v {
+			result[elem.Key] = normalizeBSONValue(elem.Value)
+		}
+
+		return result
+	case primitive.ObjectID:
+		return v.Hex()
+	case primitive.DateTime:
+		return v.Time().UTC()
+	case primitive.Decimal128:
+		return asFloat64(v)
+	case primitive.Binary:
+		return append([]byte(nil), v.Data...)
+	default:
+		return v
 	}
-
-	if items, ok := decoded.([]interface{}); ok {
-		return items
-	}
-
-	return []interface{}{decoded}
 }
 
 func asFloat64(value interface{}) float64 {
@@ -813,12 +873,12 @@ func asFloat64(value interface{}) float64 {
 	case int64:
 		return float64(v)
 	case primitive.Decimal128:
-		f, exp, err := v.BigInt()
-		if err != nil || f == nil {
+		parsed, err := strconv.ParseFloat(v.String(), 64)
+		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
 			return 0
 		}
 
-		return float64(f.Int64()) * float64Pow10(exp)
+		return parsed
 	default:
 		return 0
 	}
@@ -835,24 +895,6 @@ func asLoggedAtString(value interface{}) string {
 	default:
 		return ""
 	}
-}
-
-func float64Pow10(exp int) float64 {
-	result := 1.0
-
-	if exp > 0 {
-		for i := 0; i < exp; i++ {
-			result *= 10
-		}
-
-		return result
-	}
-
-	for i := 0; i < -exp; i++ {
-		result /= 10
-	}
-
-	return result
 }
 
 func parseIds(ids []string) ([]primitive.ObjectID, error) {

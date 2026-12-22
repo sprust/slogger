@@ -1,0 +1,145 @@
+package findServiceByTokenAction
+
+import (
+	"context"
+	"errors"
+	"slogger/internal/modules/service/internal/domain/services/tokenCache"
+	serviceErrors "slogger/internal/modules/service/internal/errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeServiceRepo struct {
+	calls atomic.Int32
+	fn    func(ctx context.Context, token string) (int, error)
+}
+
+func (f *fakeServiceRepo) FindIdByToken(ctx context.Context, apiToken string) (int, error) {
+	f.calls.Add(1)
+	return f.fn(ctx, apiToken)
+}
+
+func TestHandleRejectsEmptyTokenWithoutQueryingRepository(t *testing.T) {
+	repo := &fakeServiceRepo{
+		fn: func(context.Context, string) (int, error) {
+			return 0, nil
+		},
+	}
+
+	action := New(repo, tokenCache.New(time.Minute))
+
+	id, err := action.Handle(context.Background(), "")
+	if id != 0 || err == nil {
+		t.Fatalf("expected not-found error for empty token, got id=%d err=%v", id, err)
+	}
+	if !err.IsNotFound() {
+		t.Fatalf("expected IsNotFound()=true for empty token, got error=%q", err.Error())
+	}
+	if err.Error() == "service: unknown error" {
+		t.Fatalf("empty token produced unknown error: %q", err.Error())
+	}
+	if repo.calls.Load() != 0 {
+		t.Fatalf("empty token should not query repository, calls=%d", repo.calls.Load())
+	}
+}
+
+func TestHandleCachesFoundTokenUntilExpiry(t *testing.T) {
+	repo := &fakeServiceRepo{
+		fn: func(_ context.Context, token string) (int, error) {
+			if token == "secret" {
+				return 42, nil
+			}
+			return 0, nil
+		},
+	}
+
+	action := New(repo, tokenCache.New(40*time.Millisecond))
+
+	id, err := action.Handle(context.Background(), "secret")
+	if err != nil || id != 42 {
+		t.Fatalf("first lookup failed: id=%d err=%v", id, err)
+	}
+
+	id, err = action.Handle(context.Background(), "secret")
+	if err != nil || id != 42 {
+		t.Fatalf("cached lookup failed: id=%d err=%v", id, err)
+	}
+	if repo.calls.Load() != 1 {
+		t.Fatalf("expected 1 repo call while cached, got %d", repo.calls.Load())
+	}
+
+	time.Sleep(60 * time.Millisecond)
+
+	id, err = action.Handle(context.Background(), "secret")
+	if err != nil || id != 42 {
+		t.Fatalf("post-expiry lookup failed: id=%d err=%v", id, err)
+	}
+	if repo.calls.Load() != 2 {
+		t.Fatalf("expected 2 repo calls after TTL expiry, got %d", repo.calls.Load())
+	}
+}
+
+func TestHandleDoesNotCacheErrorsOrNotFound(t *testing.T) {
+	dbErr := errors.New("mysql down")
+	var fail atomic.Bool
+	fail.Store(true)
+
+	repo := &fakeServiceRepo{
+		fn: func(_ context.Context, token string) (int, error) {
+			if fail.Load() {
+				return 0, dbErr
+			}
+			if token == "missing" {
+				return 0, nil
+			}
+			return 7, nil
+		},
+	}
+
+	action := New(repo, tokenCache.New(time.Minute))
+
+	if _, err := action.Handle(context.Background(), "ok"); err == nil || err.IsNotFound() || !errors.Is(err.GetInternalError(), dbErr) {
+		t.Fatalf("expected internal db error, got %v", err)
+	}
+
+	fail.Store(false)
+
+	if id, err := action.Handle(context.Background(), "ok"); err != nil || id != 7 {
+		t.Fatalf("expected recovery after db error, got id=%d err=%v", id, err)
+	}
+
+	if _, err := action.Handle(context.Background(), "missing"); err == nil || !err.IsNotFound() || err.GetNotFoundToken() != "missing" {
+		t.Fatalf("expected not-found error, got %v", err)
+	}
+
+	if serviceErrors.Internal(nil) != nil {
+		t.Fatal("Internal(nil) must return nil")
+	}
+}
+
+func TestHandleConcurrentAccess(t *testing.T) {
+	repo := &fakeServiceRepo{
+		fn: func(context.Context, string) (int, error) {
+			return 9, nil
+		},
+	}
+
+	action := New(repo, tokenCache.New(time.Second))
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				id, err := action.Handle(context.Background(), "tok")
+				if err != nil || id != 9 {
+					t.Errorf("unexpected result: id=%d err=%v", id, err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

@@ -2,19 +2,101 @@ package traces_transporter
 
 import (
 	"context"
+	"errors"
 	"slices"
 	bufferEntities "slogger/internal/modules/buffer/entities"
+	traceEntities "slogger/internal/modules/trace/entities"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// The flag is the only thing that gets the loop in Run to come out, and coming out is
-// what writes the watchers' last buckets and lets main stop without waiting out its
-// deadline.
-//
-// It used to be lowered again by a `defer` on stop itself, which left it raised for the
-// length of one log line — never long enough for a loop whose every turn contains a
-// database round trip to see it.
+type fakeBuffer struct {
+	findFunc   func(ctx context.Context) (*bufferEntities.Batch, error)
+	deleteFunc func(ctx context.Context, ids []string) (int64, error)
+	markFunc   func(ctx context.Context, ids []string, maxAttempts int) error
+}
+
+func (f *fakeBuffer) FindForTransporter(ctx context.Context) (*bufferEntities.Batch, error) {
+	if f.findFunc != nil {
+		return f.findFunc(ctx)
+	}
+
+	return &bufferEntities.Batch{Traces: map[int]*traceEntities.ServiceTraces{}}, nil
+}
+
+func (f *fakeBuffer) DeleteByIds(ctx context.Context, ids []string) (int64, error) {
+	if f.deleteFunc != nil {
+		return f.deleteFunc(ctx, ids)
+	}
+
+	return int64(len(ids)), nil
+}
+
+func (f *fakeBuffer) MarkFailed(ctx context.Context, ids []string, maxAttempts int) error {
+	if f.markFunc != nil {
+		return f.markFunc(ctx, ids, maxAttempts)
+	}
+
+	return nil
+}
+
+type fakeStore struct {
+	saveFunc func(ctx context.Context, batch map[int]*traceEntities.ServiceTraces) (traceEntities.Result, error)
+}
+
+func (f *fakeStore) Save(ctx context.Context, batch map[int]*traceEntities.ServiceTraces) (traceEntities.Result, error) {
+	if f.saveFunc != nil {
+		return f.saveFunc(ctx, batch)
+	}
+
+	return traceEntities.Result{}, nil
+}
+
+type fakeWatcherFlusher struct {
+	flushFunc func(ctx context.Context, all bool) error
+}
+
+func (f *fakeWatcherFlusher) Flush(ctx context.Context, all bool) error {
+	if f.flushFunc != nil {
+		return f.flushFunc(ctx, all)
+	}
+
+	return nil
+}
+
+type fakeMetricFlusher struct {
+	flushFunc func(ctx context.Context) error
+}
+
+func (f *fakeMetricFlusher) Flush(ctx context.Context) error {
+	if f.flushFunc != nil {
+		return f.flushFunc(ctx)
+	}
+
+	return nil
+}
+
+func sampleBatch() *bufferEntities.Batch {
+	serviceTraces := &traceEntities.ServiceTraces{}
+	serviceTraces.AddCreating(&traceEntities.TraceCreating{
+		TraceId:  "trace-1",
+		Type:     "http",
+		Status:   "success",
+		LoggedAt: "2026-09-07 10:00:00.000000",
+	})
+
+	batch := &bufferEntities.Batch{
+		Traces: map[int]*traceEntities.ServiceTraces{
+			1: serviceTraces,
+		},
+	}
+	batch.AddId(1, "trace-1", "record-1")
+
+	return batch
+}
+
 func TestStopLeavesTheClosingFlagRaised(t *testing.T) {
 	transporter := &Transporter{}
 
@@ -112,7 +194,15 @@ func TestRunWithCancelledContextReturnsWithoutReadingBuffer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	transporter := New()
+	var reads atomic.Int32
+	buf := &fakeBuffer{
+		findFunc: func(context.Context) (*bufferEntities.Batch, error) {
+			reads.Add(1)
+			return &bufferEntities.Batch{}, nil
+		},
+	}
+
+	transporter := newTransporter(buf, &fakeStore{}, &fakeWatcherFlusher{}, &fakeMetricFlusher{}, 50*time.Millisecond)
 	done := make(chan error, 1)
 
 	go func() {
@@ -126,6 +216,206 @@ func TestRunWithCancelledContextReturnsWithoutReadingBuffer(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("transporter did not finish after cancellation")
+	}
+
+	if reads.Load() != 0 {
+		t.Fatalf("expected 0 buffer reads on cancelled context, got %d", reads.Load())
+	}
+}
+
+func TestAStopLetsTheBatchBeingSavedFinish(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	saveStarted := make(chan struct{})
+	releaseSave := make(chan struct{})
+	var (
+		deletedIds []string
+		markedIds  []string
+		mu         sync.Mutex
+		served     atomic.Bool
+	)
+
+	buf := &fakeBuffer{
+		findFunc: func(context.Context) (*bufferEntities.Batch, error) {
+			if served.CompareAndSwap(false, true) {
+				return sampleBatch(), nil
+			}
+			return &bufferEntities.Batch{}, nil
+		},
+		deleteFunc: func(ctx context.Context, ids []string) (int64, error) {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			mu.Lock()
+			deletedIds = append(deletedIds, ids...)
+			mu.Unlock()
+			return int64(len(ids)), nil
+		},
+		markFunc: func(_ context.Context, ids []string, _ int) error {
+			mu.Lock()
+			markedIds = append(markedIds, ids...)
+			mu.Unlock()
+			return nil
+		},
+	}
+
+	store := &fakeStore{
+		saveFunc: func(saveCtx context.Context, _ map[int]*traceEntities.ServiceTraces) (traceEntities.Result, error) {
+			close(saveStarted)
+			<-releaseSave
+			if saveCtx.Err() != nil {
+				return traceEntities.Result{}, saveCtx.Err()
+			}
+			return traceEntities.Result{Saved: 1}, nil
+		},
+	}
+
+	transporter := newTransporter(buf, store, &fakeWatcherFlusher{}, &fakeMetricFlusher{}, 500*time.Millisecond)
+	done := make(chan error, 1)
+
+	go func() {
+		done <- transporter.Run(ctx)
+	}()
+
+	<-saveStarted
+	cancel()
+	time.Sleep(30 * time.Millisecond)
+	close(releaseSave)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("transporter did not finish after save completed")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(deletedIds, []string{"record-1"}) {
+		t.Fatalf("expected completed batch to be deleted from buffer, got %v", deletedIds)
+	}
+	if len(markedIds) != 0 {
+		t.Fatalf("completed batch should not be marked failed: %v", markedIds)
+	}
+}
+
+func TestAStopCutsOffASaveThatHangs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	saveStarted := make(chan struct{})
+	var (
+		deleted atomic.Int32
+		marked  atomic.Int32
+		served  atomic.Bool
+	)
+
+	buf := &fakeBuffer{
+		findFunc: func(context.Context) (*bufferEntities.Batch, error) {
+			if served.CompareAndSwap(false, true) {
+				return sampleBatch(), nil
+			}
+			return &bufferEntities.Batch{}, nil
+		},
+		deleteFunc: func(_ context.Context, ids []string) (int64, error) {
+			deleted.Add(int32(len(ids)))
+			return int64(len(ids)), nil
+		},
+		markFunc: func(_ context.Context, ids []string, _ int) error {
+			marked.Add(int32(len(ids)))
+			return nil
+		},
+	}
+
+	store := &fakeStore{
+		saveFunc: func(saveCtx context.Context, _ map[int]*traceEntities.ServiceTraces) (traceEntities.Result, error) {
+			close(saveStarted)
+			<-saveCtx.Done()
+			return traceEntities.Result{}, errors.Join(errors.New("cut off"), saveCtx.Err())
+		},
+	}
+
+	transporter := newTransporter(buf, store, &fakeWatcherFlusher{}, &fakeMetricFlusher{}, 60*time.Millisecond)
+	done := make(chan error, 1)
+
+	go func() {
+		done <- transporter.Run(ctx)
+	}()
+
+	<-saveStarted
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("transporter did not cut off hanging save")
+	}
+
+	if deleted.Load() != 0 {
+		t.Fatalf("cut-off batch must not be deleted, deleted=%d", deleted.Load())
+	}
+	if marked.Load() != 0 {
+		t.Fatalf("cut-off batch must not spend attempts, marked=%d", marked.Load())
+	}
+}
+
+func TestFlushCountersRunsConcurrentlyWithinBudget(t *testing.T) {
+	startedBoth := make(chan struct{}, 2)
+	release := make(chan struct{})
+
+	w := &fakeWatcherFlusher{
+		flushFunc: func(ctx context.Context, all bool) error {
+			if !all {
+				t.Error("expected final watcher flush with all=true")
+			}
+			startedBoth <- struct{}{}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}
+	tm := &fakeMetricFlusher{
+		flushFunc: func(ctx context.Context) error {
+			startedBoth <- struct{}{}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}
+
+	transporter := newTransporter(&fakeBuffer{}, &fakeStore{}, w, tm, 50*time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		transporter.flushCounters()
+		close(done)
+	}()
+
+	for range 2 {
+		select {
+		case <-startedBoth:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("watcher and trace metric flushes did not run concurrently")
+		}
+	}
+
+	close(release)
+
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("flushCounters did not finish")
 	}
 }
 

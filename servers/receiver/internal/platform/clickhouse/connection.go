@@ -2,7 +2,7 @@ package clickhouse
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
-const requestTimeout = 30 * time.Second
+const (
+	requestTimeout = 30 * time.Second
+	maxErrorBytes  = 4096
+	maxDrainBytes  = 64 * 1024
+)
 
 var once sync.Once
 var instance *Connection
@@ -78,11 +82,18 @@ func (r *Connection) Send(ctx context.Context, params map[string]string, body io
 	}
 
 	if response.StatusCode != http.StatusOK {
-		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		message, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBytes))
+		_, _ = io.CopyN(io.Discard, response.Body, maxDrainBytes)
 
 		_ = response.Body.Close()
 
-		return nil, errors.New(strings.TrimSpace(string(message)))
+		trimmed := strings.TrimSpace(string(message))
+
+		if trimmed == "" {
+			return nil, fmt.Errorf("clickhouse HTTP %d", response.StatusCode)
+		}
+
+		return nil, fmt.Errorf("clickhouse HTTP %d: %s", response.StatusCode, trimmed)
 	}
 
 	return response.Body, nil

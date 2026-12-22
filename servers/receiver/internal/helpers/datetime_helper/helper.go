@@ -33,7 +33,7 @@ func ConvertLoggedAt(loggedAt interface{}) time.Time {
 		}
 	}
 
-	slog.Error(fmt.Sprintf("failed to parse loggedAt: %v", loggedAtString))
+	slog.Error(fmt.Sprintf("failed to parse loggedAt: %T(%v)", loggedAt, loggedAt))
 
 	return time.Now().UTC().Truncate(time.Microsecond)
 }

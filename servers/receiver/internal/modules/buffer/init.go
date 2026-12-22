@@ -7,7 +7,6 @@ import (
 	"slogger/internal/modules/buffer/internal/domain/actions/mutations/markBufferFailedAction"
 	"slogger/internal/modules/buffer/internal/domain/actions/mutations/saveBufferAction"
 	"slogger/internal/modules/buffer/internal/domain/actions/queries/findBufferForTransporterAction"
-	"slogger/internal/modules/buffer/internal/errors"
 	traceEntities "slogger/internal/modules/trace/entities"
 	"sync"
 )
@@ -40,18 +39,38 @@ func (b *Buffer) Save(
 	serviceId int,
 	creating []traceEntities.TraceCreating,
 	updating []traceEntities.TraceUpdating,
-) errors.Error {
-	return b.saveAction.Handle(ctx, serviceId, creating, updating)
+) error {
+	if err := b.saveAction.Handle(ctx, serviceId, creating, updating); err != nil {
+		return err
+	}
+
+	return nil
 }
 
-func (b *Buffer) FindForTransporter(ctx context.Context) (*entities.Batch, errors.Error) {
-	return b.findForTransporterAction.Handle(ctx)
+func (b *Buffer) FindForTransporter(ctx context.Context) (*entities.Batch, error) {
+	batch, err := b.findForTransporterAction.Handle(ctx)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return batch, nil
 }
 
-func (b *Buffer) DeleteByIds(ctx context.Context, ids []string) (int64, errors.Error) {
-	return b.deleteByIdsAction.Handle(ctx, ids)
+func (b *Buffer) DeleteByIds(ctx context.Context, ids []string) (int64, error) {
+	count, err := b.deleteByIdsAction.Handle(ctx, ids)
+
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
 }
 
-func (b *Buffer) MarkFailed(ctx context.Context, ids []string, maxAttempts int) errors.Error {
-	return b.markFailedAction.Handle(ctx, ids, maxAttempts)
+func (b *Buffer) MarkFailed(ctx context.Context, ids []string, maxAttempts int) error {
+	if err := b.markFailedAction.Handle(ctx, ids, maxAttempts); err != nil {
+		return err
+	}
+
+	return nil
 }

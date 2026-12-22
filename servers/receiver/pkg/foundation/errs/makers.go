@@ -19,7 +19,7 @@ func Err(err error) error {
 	startTraceIndex := strings.Index(msg, tracePrefix)
 	endTraceIndex := strings.Index(msg, traceSuffix)
 
-	if startTraceIndex == -1 || endTraceIndex == -1 {
+	if startTraceIndex == -1 || endTraceIndex == -1 || endTraceIndex < startTraceIndex {
 		msg += tracePrefix + getCaller() + traceSuffix
 	} else {
 		traceText := msg[startTraceIndex:endTraceIndex]
@@ -29,16 +29,24 @@ func Err(err error) error {
 		msg = cleanMsg + traceText + getCaller() + traceSuffix
 	}
 
-	return &tracedError{message: msg}
+	return &tracedError{
+		message: msg,
+		cause:   err,
+	}
 }
 
-// tracedError carries the error message and stack trace.
+// tracedError carries the error message, stack trace and wrapped cause.
 type tracedError struct {
 	message string
+	cause   error
 }
 
 func (e *tracedError) Error() string {
 	return e.message
+}
+
+func (e *tracedError) Unwrap() error {
+	return e.cause
 }
 
 func getCaller() string {
