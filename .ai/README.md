@@ -124,9 +124,11 @@ Domain events are emitted for flows that trigger queues or framework side effect
 ### Receiver Tree
 
 - `servers/receiver/cmd/receiver/main.go` — main receiver binary entrypoint. Loads `.env`, initializes the application, and supplies socket server, transporter, watcher, trace metric and runtime stats tasks to `App.Run`.
-- `servers/receiver/cmd/http/main.go` — standalone Go HTTP API binary entrypoint (port `HTTP_PORT`, default `28095`). Mounts `chi` routes under `/admin-api` behind `auth/infra/http` middleware, currently serving `/admin-api/services`, and runs `pkg/foundation/httpserver.Server` inside `App.Run`.
+- `servers/receiver/cmd/http/main.go` — standalone Go HTTP API binary entrypoint (port `HTTP_PORT`, default `28095`). Mounts `chi` routes under `/admin-api` behind `auth/infra/http` middleware, serving `/admin-api/{auth,services,users}`, and runs `pkg/foundation/httpserver.Server` inside `App.Run`.
+- `servers/receiver/cmd/console/main.go` — standalone Go CLI binary entrypoint (`spf13/cobra`, `/app/bin/console`, `make console c="..."`). Registers module `infra/console` commands (`service:create`, `user:create`, `user:tokens:clear`).
 - `servers/receiver/pkg/foundation/app` — runs tasks concurrently and owns logging and shutdown signals. A signal or any task completion cancels the shared context; the application waits up to ten seconds for the remaining tasks and returns collected errors, including a shutdown timeout when applicable.
-- `servers/receiver/pkg/foundation/httpserver` — HTTP server with timeouts and graceful shutdown, `validator/v10` request decoding/validation (Laravel-compatible 422 errors), JSON response helpers (`{"data": ...}`), `Recoverer`/`AccessLog` middlewares, and `ErrorMapper`.
+- `servers/receiver/pkg/foundation/httpserver` — HTTP server with timeouts and graceful shutdown, `validator/v10` request decoding/validation (Laravel-compatible 422 errors), JSON response helpers (`{"data": ...}`), `Recoverer`/`AccessLog`/`CORS` middlewares, and `ErrorMapper`.
+- `servers/receiver/pkg/foundation/console` — interactive prompt helpers (`Prompt`, `PromptSecret`) and `tabwriter` table output (`WriteTable`) for `cmd/console` commands.
 - `servers/receiver/cmd/jetgen/main.go` — Go Jet generator for MySQL tables and models into `internal/platform/mysql/gen/{model,table}` (skips Laravel's `migrations` and `failed_jobs`).
 - `servers/receiver/cmd/stats/main.go` — local stats viewer that reads `storage/stats.json` and refreshes it in terminal.
 - `servers/receiver/cmd/receiver/socket_server/transport` — incoming auth and trace message envelopes and JSON decoding. Both trace payload lists are decoded before calling `Buffer.Save`; malformed input is rejected before either list is stored.
@@ -142,8 +144,8 @@ Domain events are emitted for flows that trigger queues or framework side effect
 
 Top-level layers inside `servers/receiver`:
 
-- `cmd/*` — independent executable entrypoints and composition roots (`cmd/receiver`, `cmd/http`, `cmd/stats`, `cmd/jetgen`; future `cmd/console`, `cmd/worker`). Each binary imports only the module entrypoints and `infra/<transport>` adapters it actually serves.
-- `pkg/foundation/*` — reusable runtime primitives without business knowledge (`app`, `httpserver`, `logging`).
+- `cmd/*` — independent executable entrypoints and composition roots (`cmd/receiver`, `cmd/http`, `cmd/console`, `cmd/stats`, `cmd/jetgen`; future `cmd/cron`, `cmd/worker`). Each binary imports only the module entrypoints and `infra/<transport>` adapters it actually serves.
+- `pkg/foundation/*` — reusable runtime primitives without business knowledge (`app`, `httpserver`, `console`, `logging`).
 - `internal/platform/*` — database clients, connection lifecycle, and generated Go Jet MySQL tables/models (`mysql`, `mongodb`, `clickhouse`).
 - `internal/config` — environment-backed configuration and hardcoded storage names.
 - `internal/modules/<mod>` — isolated business modules.

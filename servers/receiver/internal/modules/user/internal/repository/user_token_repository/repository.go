@@ -19,6 +19,7 @@ type UserTokenRepository interface {
 	Create(ctx context.Context, params *parameters.CreateUserTokenParams) (int, error)
 	Touch(ctx context.Context, token string, now time.Time, expiresAt time.Time) (bool, error)
 	Delete(ctx context.Context, token string) error
+	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 	Exists(ctx context.Context, params *parameters.FindUserTokenParams) (bool, error)
 }
 
@@ -121,6 +122,31 @@ func (r *MysqlUserTokenRepository) Delete(ctx context.Context, token string) err
 	}
 
 	return nil
+}
+
+func (r *MysqlUserTokenRepository) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	db, err := r.conn.DB(ctx)
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	result, err := table.UserTokens.
+		DELETE().
+		WHERE(table.UserTokens.ExpiresAt.LT_EQ(jetmysql.TimestampT(now.UTC()))).
+		ExecContext(ctx, db)
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	affected, err := result.RowsAffected()
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	return affected, nil
 }
 
 func (r *MysqlUserTokenRepository) Exists(ctx context.Context, params *parameters.FindUserTokenParams) (bool, error) {

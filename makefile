@@ -33,7 +33,7 @@ setup:
 	docker-compose stop
 	docker-compose down
 	make build
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build console-build
 	make ws-keys-init
 	make up
 	make composer c=install
@@ -128,6 +128,9 @@ art:
 
 workers-art:
 	"$(WORKERS_CLI)"php artisan ${c}
+
+console:
+	docker-compose exec $(GO_HTTP_SERVICE) /app/bin/console ${c}
 
 # Every setup and deploy runs this, because the application's queues moved from Redis,
 # which creates a queue on first use, to AMQP, which does not: publishing to a routing key
@@ -260,7 +263,7 @@ receiver-monitor:
 	make art c=receiver:monitor
 
 receiver-build:
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build console-build
 	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE)
 
 # sconcur/sconcur is not required directly: sconcur/laravel pins it to an exact

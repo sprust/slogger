@@ -14,6 +14,7 @@ RUN chmod 777 -R /app
 RUN make build
 RUN make stats-build
 RUN make http-build
+RUN make console-build
 
 # Container user & group
 ARG USER_ID

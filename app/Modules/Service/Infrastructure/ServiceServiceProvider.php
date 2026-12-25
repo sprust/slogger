@@ -11,7 +11,6 @@ use App\Modules\Service\Domain\Actions\FindServiceAction;
 use App\Modules\Service\Domain\Actions\FindServicesAction;
 use App\Modules\Service\Domain\Actions\SortServicesAction;
 use App\Modules\Service\Domain\Actions\UpdateServiceAction;
-use App\Modules\Service\Infrastructure\Commands\CreateServiceCommand;
 use App\Modules\Service\Repositories\ServiceRepository;
 use Illuminate\Console\Scheduling\Schedule;
 
@@ -23,9 +22,7 @@ class ServiceServiceProvider extends BaseServiceProvider
 
     protected function getCommands(): array
     {
-        return [
-            CreateServiceCommand::class,
-        ];
+        return [];
     }
 
     protected function getContracts(): array

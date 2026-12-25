@@ -28,6 +28,16 @@ http-build:
 http-bin-start:
 	./bin/http ${c}
 
+console-run:
+	go run ./cmd/console/main.go ${c}
+
+console-build:
+	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/console ./cmd/console/main.go \
+		&& chmod +x ./bin/console
+
+console-bin-start:
+	./bin/console ${c}
+
 jet-gen:
 	go run ./cmd/jetgen/main.go
 

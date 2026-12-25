@@ -17,7 +17,6 @@ use App\Modules\User\Domain\Actions\FindUsersAction;
 use App\Modules\User\Domain\Actions\TouchUserTokenAction;
 use App\Modules\User\Domain\Actions\UpdateUserAction;
 use App\Modules\User\Domain\Services\UserTokenLifetimeService;
-use App\Modules\User\Infrastructure\Commands\CreateUserCommand;
 use App\Modules\User\Infrastructure\Commands\DeleteExpiredUserTokensCommand;
 use App\Modules\User\Repositories\UserRepository;
 use App\Modules\User\Repositories\UserTokenRepository;
@@ -37,7 +36,6 @@ class UserServiceProvider extends BaseServiceProvider
     protected function getCommands(): array
     {
         return [
-            CreateUserCommand::class,
             DeleteExpiredUserTokensCommand::class,
         ];
     }

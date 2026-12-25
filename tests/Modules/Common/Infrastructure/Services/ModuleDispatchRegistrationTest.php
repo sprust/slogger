@@ -10,8 +10,6 @@ use App\Modules\Mcp\Infrastructure\Tools\Contracts\McpToolRegistry;
 use App\Modules\Cleaner\Infrastructure\Commands\ClearTracesCommand;
 use App\Modules\Logs\Infrastructure\Commands\CleanLogsCommand;
 use App\Modules\Logs\Infrastructure\Commands\IndexLogsCommand;
-use App\Modules\Service\Infrastructure\Commands\CreateServiceCommand;
-use App\Modules\User\Infrastructure\Commands\CreateUserCommand;
 use App\Modules\User\Infrastructure\Commands\DeleteExpiredUserTokensCommand;
 use App\Modules\Cleaner\Infrastructure\Jobs\ClearTracesJob;
 use App\Modules\Common\Domain\Services\DispatcherInterface;
@@ -71,8 +69,6 @@ class ModuleDispatchRegistrationTest extends TestCase
                 'traces-clearing:clear' => ClearTracesCommand::class,
                 'logs:index'            => IndexLogsCommand::class,
                 'logs:clean'            => CleanLogsCommand::class,
-                'service:create'        => CreateServiceCommand::class,
-                'user:create'           => CreateUserCommand::class,
                 'user:tokens:clear'     => DeleteExpiredUserTokensCommand::class,
             ];
 
