@@ -1,9 +1,5 @@
 <?php
 
-use App\Modules\Auth\Infrastructure\Http\Controllers\LoginController;
-use App\Modules\Auth\Infrastructure\Http\Controllers\LogoutController;
-use App\Modules\Auth\Infrastructure\Http\Controllers\MeController;
-use App\Modules\Auth\Infrastructure\Http\Middlewares\AuthMiddleware;
 use App\Modules\Cleaner\Infrastructure\Http\Controllers\ProcessController;
 use App\Modules\Dashboard\Infrastructure\Http\Controllers\DatabaseStatController;
 use App\Modules\Dashboard\Infrastructure\Http\Controllers\SconcurStatController;
@@ -26,7 +22,6 @@ use App\Modules\Trace\Infrastructure\Http\Controllers\TraceTimestampPeriodsContr
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceTimestampsController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceTreeController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceTreeStateController;
-use App\Modules\User\Infrastructure\Http\Controllers\UserController;
 use App\Modules\Watcher\Infrastructure\Http\Controllers\Events\BufferOverflowIncidentEventController;
 use App\Modules\Watcher\Infrastructure\Http\Controllers\Events\InvalidBufferGrownIncidentEventController;
 use App\Modules\Watcher\Infrastructure\Http\Controllers\Events\LogErrorsIncidentEventController;
@@ -44,20 +39,6 @@ use App\Modules\Watcher\Infrastructure\Http\Controllers\ManyTracesWatcherControl
 use App\Modules\Watcher\Infrastructure\Http\Controllers\WatcherController;
 use App\Modules\Watcher\Infrastructure\Http\Controllers\WatcherIncidentController;
 use Illuminate\Support\Facades\Route;
-
-Route::prefix('/auth')
-    ->as('auth.')
-    ->group(
-        function () {
-            Route::get('/me', MeController::class)
-                ->name('me');
-            Route::post('/login', LoginController::class)
-                ->withoutMiddleware(AuthMiddleware::class)
-                ->name('login');
-            Route::post('/logout', LogoutController::class)
-                ->name('logout');
-        }
-    );
 
 Route::prefix('/dashboard')
     ->as('dashboard.')
@@ -113,29 +94,6 @@ Route::prefix('/settings')
             )
                 ->whereIn('key', $keys)
                 ->name('reset');
-        }
-    );
-
-Route::prefix('/users')
-    ->as('users.')
-    ->group(
-        function () {
-            Route::get(
-                '',
-                [UserController::class, 'index']
-            )
-                ->name('index');
-            Route::post(
-                '',
-                [UserController::class, 'create']
-            )
-                ->name('create');
-            Route::patch(
-                '/{id}',
-                [UserController::class, 'update']
-            )
-                ->whereNumber('id')
-                ->name('update');
         }
     );
 

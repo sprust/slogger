@@ -17,6 +17,7 @@ import (
 
 	authHttp "slogger/internal/modules/auth/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
+	userHttp "slogger/internal/modules/user/infra/http"
 	userTestFactory "slogger/internal/modules/user/testfactory"
 	"slogger/internal/platform/mysql"
 	"slogger/internal/platform/mysql/gen/table"
@@ -33,6 +34,7 @@ func newTestRouter(t *testing.T) (*testkit.Env, http.Handler, string) {
 	router := newRouter(
 		authHttp.NewWithConnection(env.Mysql()),
 		serviceHttp.NewWithConnection(env.Mysql()),
+		userHttp.NewWithConnection(env.Mysql()),
 	)
 
 	return env, router, token
@@ -276,4 +278,185 @@ func clearServicesTable(t *testing.T, conn *mysql.Connection) {
 
 	_, err = table.Services.DELETE().WHERE(table.Services.ID.GT_EQ(table.Services.ID)).ExecContext(context.Background(), db)
 	require.NoError(t, err)
+}
+
+func TestAuthAndUserAdminHttp(t *testing.T) {
+	_, router, adminToken := newTestRouter(t)
+
+	t.Run("protected auth and user routes reject unauthenticated requests", func(t *testing.T) {
+		for _, tc := range []struct {
+			method string
+			path   string
+			body   string
+		}{
+			{method: http.MethodGet, path: "/admin-api/auth/me"},
+			{method: http.MethodPost, path: "/admin-api/auth/logout"},
+			{method: http.MethodGet, path: "/admin-api/users"},
+			{method: http.MethodPost, path: "/admin-api/users", body: `{"first_name":"Ann","email":"ann@example.test","password":"secret12"}`},
+			{method: http.MethodPatch, path: "/admin-api/users/1", body: `{"first_name":"Ann"}`},
+		} {
+			rec := doRequest(router, tc.method, tc.path, "", tc.body)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "%s %s", tc.method, tc.path)
+		}
+	})
+
+	// Create users via admin endpoint and verify email masking + login/me/logout flow.
+	email := "sp" + testkit.Unique("u") + "@gmail.com"
+	password := "secret12"
+
+	createRec := doRequest(
+		router,
+		http.MethodPost,
+		"/admin-api/users",
+		adminToken,
+		fmt.Sprintf(`{"first_name":"Ann","last_name":"","email":%q,"password":%q}`, email, password),
+	)
+	require.Equal(t, http.StatusOK, createRec.Code, createRec.Body.String())
+
+	var createdResp struct {
+		Data struct {
+			Id        int     `json:"id"`
+			FirstName string  `json:"first_name"`
+			LastName  *string `json:"last_name"`
+			Email     string  `json:"email"`
+			CreatedAt string  `json:"created_at"`
+			UpdatedAt string  `json:"updated_at"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &createdResp))
+	assert.Positive(t, createdResp.Data.Id)
+	assert.Equal(t, "Ann", createdResp.Data.FirstName)
+	assert.Nil(t, createdResp.Data.LastName)
+	assert.Equal(t, "sp****@gmail.com", createdResp.Data.Email)
+	assert.NotContains(t, createRec.Body.String(), `"password"`)
+	_, err := time.Parse("2006-01-02 15:04:05", createdResp.Data.CreatedAt)
+	require.NoError(t, err)
+	_, err = time.Parse("2006-01-02 15:04:05", createdResp.Data.UpdatedAt)
+	require.NoError(t, err)
+
+	// Short local-part email masks to 1 visible char (matching UserResource::maskEmail).
+	shortEmail := "ab@example-" + testkit.Unique("s") + ".test"
+	shortRec := doRequest(
+		router,
+		http.MethodPost,
+		"/admin-api/users",
+		adminToken,
+		fmt.Sprintf(`{"first_name":"Bob","email":%q,"password":%q}`, shortEmail, password),
+	)
+	require.Equal(t, http.StatusOK, shortRec.Code, shortRec.Body.String())
+	assert.Contains(t, shortRec.Body.String(), `"a****@example-`)
+
+	// Duplicate email and invalid payloads are rejected with 422.
+	dupRec := doRequest(
+		router,
+		http.MethodPost,
+		"/admin-api/users",
+		adminToken,
+		fmt.Sprintf(`{"first_name":"Ann","email":%q,"password":%q}`, email, password),
+	)
+	assert.Equal(t, http.StatusUnprocessableEntity, dupRec.Code)
+
+	for _, body := range []string{
+		`{"first_name":"Ann","email":"wrong","password":"secret12"}`,
+		`{"first_name":"Ann","email":"ok@example.test","password":"short"}`,
+		`{"first_name":"","email":"ok@example.test","password":"secret12"}`,
+	} {
+		badRec := doRequest(router, http.MethodPost, "/admin-api/users", adminToken, body)
+		assert.Equal(t, http.StatusUnprocessableEntity, badRec.Code, "body=%s", body)
+	}
+
+	// Update user name succeeds; unknown user returns 404.
+	renameRec := doRequest(
+		router,
+		http.MethodPatch,
+		fmt.Sprintf("/admin-api/users/%d", createdResp.Data.Id),
+		adminToken,
+		`{"first_name":"Anna","last_name":"Smith"}`,
+	)
+	require.Equal(t, http.StatusOK, renameRec.Code, renameRec.Body.String())
+	assert.Contains(t, renameRec.Body.String(), `"first_name":"Anna"`)
+	assert.Contains(t, renameRec.Body.String(), `"last_name":"Smith"`)
+
+	missingUserRec := doRequest(router, http.MethodPatch, "/admin-api/users/9999999", adminToken, `{"first_name":"Ghost"}`)
+	assert.Equal(t, http.StatusNotFound, missingUserRec.Code)
+
+	// List users contains created user without password field.
+	listRec := doRequest(router, http.MethodGet, "/admin-api/users", adminToken, "")
+	require.Equal(t, http.StatusOK, listRec.Code)
+	assert.Contains(t, listRec.Body.String(), `"Anna"`)
+	assert.NotContains(t, listRec.Body.String(), `"password"`)
+
+	// Login validation and wrong credentials.
+	badLoginValidation := doRequest(router, http.MethodPost, "/admin-api/auth/login", "", `{"email":"not-an-email","password":"123"}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, badLoginValidation.Code)
+
+	wrongPassRec := doRequest(
+		router,
+		http.MethodPost,
+		"/admin-api/auth/login",
+		"",
+		fmt.Sprintf(`{"email":%q,"password":"wrongpass"}`, email),
+	)
+	assert.Equal(t, http.StatusUnauthorized, wrongPassRec.Code)
+	assert.Contains(t, wrongPassRec.Body.String(), "Authentication failed")
+
+	// Two separate logins create independent sessions with unmasked email and 50-char tokens.
+	loginOne := doRequest(
+		router,
+		http.MethodPost,
+		"/admin-api/auth/login",
+		"",
+		fmt.Sprintf(`{"email":%q,"password":%q}`, email, password),
+	)
+	require.Equal(t, http.StatusOK, loginOne.Code, loginOne.Body.String())
+
+	var loginOneResp struct {
+		Data struct {
+			Id        int     `json:"id"`
+			FirstName string  `json:"first_name"`
+			LastName  *string `json:"last_name"`
+			Email     string  `json:"email"`
+			ApiToken  string  `json:"api_token"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(loginOne.Body.Bytes(), &loginOneResp))
+	assert.Equal(t, createdResp.Data.Id, loginOneResp.Data.Id)
+	assert.Equal(t, "Anna", loginOneResp.Data.FirstName)
+	require.NotNil(t, loginOneResp.Data.LastName)
+	assert.Equal(t, "Smith", *loginOneResp.Data.LastName)
+	assert.Equal(t, email, loginOneResp.Data.Email)
+	assert.Len(t, loginOneResp.Data.ApiToken, 50)
+
+	loginTwo := doRequest(
+		router,
+		http.MethodPost,
+		"/admin-api/auth/login",
+		"",
+		fmt.Sprintf(`{"email":%q,"password":%q}`, email, password),
+	)
+	require.Equal(t, http.StatusOK, loginTwo.Code)
+	var loginTwoResp struct {
+		Data struct {
+			ApiToken string `json:"api_token"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(loginTwo.Body.Bytes(), &loginTwoResp))
+	assert.NotEqual(t, loginOneResp.Data.ApiToken, loginTwoResp.Data.ApiToken)
+
+	// /auth/me returns the same bearer token and unmasked email.
+	meRec := doRequest(router, http.MethodGet, "/admin-api/auth/me", loginOneResp.Data.ApiToken, "")
+	require.Equal(t, http.StatusOK, meRec.Code)
+	assert.Contains(t, meRec.Body.String(), loginOneResp.Data.ApiToken)
+	assert.Contains(t, meRec.Body.String(), email)
+
+	// /auth/logout returns 204 and revokes only session one, leaving session two active.
+	logoutRec := doRequest(router, http.MethodPost, "/admin-api/auth/logout", loginOneResp.Data.ApiToken, "")
+	assert.Equal(t, http.StatusNoContent, logoutRec.Code)
+	assert.Empty(t, logoutRec.Body.String())
+
+	meAfterLogout := doRequest(router, http.MethodGet, "/admin-api/auth/me", loginOneResp.Data.ApiToken, "")
+	assert.Equal(t, http.StatusUnauthorized, meAfterLogout.Code)
+
+	meSessionTwo := doRequest(router, http.MethodGet, "/admin-api/auth/me", loginTwoResp.Data.ApiToken, "")
+	assert.Equal(t, http.StatusOK, meSessionTwo.Code)
 }

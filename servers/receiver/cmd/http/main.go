@@ -12,6 +12,7 @@ import (
 	"slogger/internal/config"
 	authHttp "slogger/internal/modules/auth/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
+	userHttp "slogger/internal/modules/user/infra/http"
 	"slogger/internal/platform/mysql"
 	"slogger/pkg/foundation/app"
 	"slogger/pkg/foundation/httpserver"
@@ -25,7 +26,7 @@ func main() {
 
 	application := app.InitApp()
 
-	router := newRouter(authHttp.Init(), serviceHttp.Init())
+	router := newRouter(authHttp.Init(), serviceHttp.Init(), userHttp.Init())
 	server := httpserver.New(":"+config.Get().Http().Port(), router)
 
 	runErr := application.Run(
@@ -45,15 +46,25 @@ func main() {
 	}
 }
 
-func newRouter(authMiddleware *authHttp.Middleware, serviceHandler *serviceHttp.Handler) chi.Router {
+func newRouter(
+	authHandler *authHttp.Handler,
+	serviceHandler *serviceHttp.Handler,
+	userHandler *userHttp.Handler,
+) chi.Router {
 	router := chi.NewRouter()
 	router.Use(httpserver.Recoverer)
 	router.Use(httpserver.AccessLog)
 	router.Use(httpserver.CORS)
 
 	router.Route("/admin-api", func(r chi.Router) {
-		r.Use(authMiddleware.Handle)
-		serviceHandler.Mount(r)
+		authHandler.MountPublic(r)
+
+		r.Group(func(r chi.Router) {
+			r.Use(authHandler.Middleware)
+			authHandler.MountProtected(r)
+			serviceHandler.Mount(r)
+			userHandler.Mount(r)
+		})
 	})
 
 	return router

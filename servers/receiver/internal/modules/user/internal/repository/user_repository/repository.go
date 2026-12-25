@@ -17,6 +17,7 @@ import (
 
 type UserRepository interface {
 	Create(ctx context.Context, params *parameters.CreateUserParams) (int, error)
+	UpdateName(ctx context.Context, params *parameters.UpdateUserParams) error
 	Exists(ctx context.Context, params *parameters.FindUserParams) (bool, error)
 }
 
@@ -70,6 +71,41 @@ func (r *MysqlUserRepository) Create(ctx context.Context, params *parameters.Cre
 	}
 
 	return int(id), nil
+}
+
+func (r *MysqlUserRepository) UpdateName(ctx context.Context, params *parameters.UpdateUserParams) error {
+	if params == nil {
+		return errs.Err(errors.New("update user params is nil"))
+	}
+
+	db, err := r.conn.DB(ctx)
+
+	if err != nil {
+		return errs.Err(err)
+	}
+
+	now := time.Now().UTC()
+
+	var lastNameExpr jetmysql.Expression = jetmysql.NULL
+	if params.LastName() != nil {
+		lastNameExpr = jetmysql.String(*params.LastName())
+	}
+
+	_, err = table.Users.
+		UPDATE(table.Users.FirstName, table.Users.LastName, table.Users.UpdatedAt).
+		SET(
+			jetmysql.String(params.FirstName()),
+			lastNameExpr,
+			jetmysql.TimestampT(now),
+		).
+		WHERE(table.Users.ID.EQ(jetmysql.Int64(int64(params.Id())))).
+		ExecContext(ctx, db)
+
+	if err != nil {
+		return errs.Err(err)
+	}
+
+	return nil
 }
 
 func (r *MysqlUserRepository) Exists(ctx context.Context, params *parameters.FindUserParams) (bool, error) {

@@ -11,7 +11,8 @@ import (
 	"slogger/pkg/foundation/httpserver"
 )
 
-type contextKey struct{}
+type userContextKey struct{}
+type tokenContextKey struct{}
 
 type UserAuthenticator interface {
 	FindByToken(ctx context.Context, token string) (*userEntities.User, error)
@@ -53,7 +54,8 @@ func (m *Middleware) Handle(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), contextKey{}, loggedUser)
+		ctx := context.WithValue(r.Context(), userContextKey{}, loggedUser)
+		ctx = context.WithValue(ctx, tokenContextKey{}, token)
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 
@@ -68,9 +70,15 @@ func (m *Middleware) Handle(next http.Handler) http.Handler {
 }
 
 func UserFromContext(ctx context.Context) *userEntities.User {
-	loggedUser, _ := ctx.Value(contextKey{}).(*userEntities.User)
+	loggedUser, _ := ctx.Value(userContextKey{}).(*userEntities.User)
 
 	return loggedUser
+}
+
+func TokenFromContext(ctx context.Context) string {
+	token, _ := ctx.Value(tokenContextKey{}).(string)
+
+	return token
 }
 
 func bearerToken(r *http.Request) string {

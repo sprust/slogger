@@ -41,7 +41,7 @@ server {
 
     # Go HTTP API (Strangler Fig): migrated admin-api endpoints are routed here while
     # remaining endpoints fall through to SConcur/PHP below.
-    location ~ ^/admin-api/services(/|$) {
+    location ~ ^/admin-api/(services|auth|users)(/|$) {
         set $go_http go-http:${GO_HTTP_PORT};
 
         proxy_pass http://$go_http;

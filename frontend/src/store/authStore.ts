@@ -1,4 +1,4 @@
-import {AdminApi} from "../api-schema/admin-api-schema.ts";
+import {GoAdminApi} from "../api-schema/go-admin-api.ts";
 import {ApiContainer, ApiTokenStorage} from "../utils/apiContainer.ts";
 import {defineStore} from "pinia";
 import {handleApiError, handleApiRequest} from "../utils/handleApiRequest.ts";
@@ -17,7 +17,7 @@ import {resetSessionStores} from "./sessionStores.ts";
 /** The sign-out under way, shared by everything that asks for one meanwhile. */
 let loggingOut: Promise<void> | null = null
 
-type AuthUser = AdminApi.AuthMeList.ResponseBody['data']
+type AuthUser = GoAdminApi.AuthMeList.ResponseBody['data']
 
 interface AuthStoreInterface {
     user: AuthUser | null
