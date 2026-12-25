@@ -124,20 +124,51 @@ Domain events are emitted for flows that trigger queues or framework side effect
 ### Receiver Tree
 
 - `servers/receiver/cmd/receiver/main.go` — main receiver binary entrypoint. Loads `.env`, initializes the application, and supplies socket server, transporter, watcher, trace metric and runtime stats tasks to `App.Run`.
-- `servers/receiver/cmd/http/main.go` — standalone Go HTTP API binary entrypoint (port `HTTP_PORT`, default `28095`). Mounts `chi` routes under `/admin-api` behind `auth.Middleware`, currently serving `/admin-api/services`, and runs `pkg/foundation/httpserver.Server` inside `App.Run`.
+- `servers/receiver/cmd/http/main.go` — standalone Go HTTP API binary entrypoint (port `HTTP_PORT`, default `28095`). Mounts `chi` routes under `/admin-api` behind `auth/infra/http` middleware, currently serving `/admin-api/services`, and runs `pkg/foundation/httpserver.Server` inside `App.Run`.
 - `servers/receiver/pkg/foundation/app` — runs tasks concurrently and owns logging and shutdown signals. A signal or any task completion cancels the shared context; the application waits up to ten seconds for the remaining tasks and returns collected errors, including a shutdown timeout when applicable.
 - `servers/receiver/pkg/foundation/httpserver` — HTTP server with timeouts and graceful shutdown, `validator/v10` request decoding/validation (Laravel-compatible 422 errors), JSON response helpers (`{"data": ...}`), `Recoverer`/`AccessLog` middlewares, and `ErrorMapper`.
 - `servers/receiver/cmd/jetgen/main.go` — Go Jet generator for MySQL tables and models into `internal/platform/mysql/gen/{model,table}` (skips Laravel's `migrations` and `failed_jobs`).
 - `servers/receiver/cmd/stats/main.go` — local stats viewer that reads `storage/stats.json` and refreshes it in terminal.
 - `servers/receiver/cmd/receiver/socket_server/transport` — incoming auth and trace message envelopes and JSON decoding. Both trace payload lists are decoded before calling `Buffer.Save`; malformed input is rejected before either list is stored.
-- `servers/receiver/internal/modules/{auth,buffer,service,trace,trace_metric,user,watcher}` — concrete public entrypoints `Auth`, `Buffer`, `Service`, `Trace`, `TraceMetric`, `User` and `Watcher`. Module errors, Actions, UseCases, stateful collectors, HTTP handlers and repositories stay inside each module's `internal` directory. Module `deps.Get()` creates shared repositories through constructors; MySQL modules follow the standard `BuilderMaker` + write `Repository` (`Exists` + mutations) + read `RawRepository` (`FindOne`/`FindMany`/`Count`) set (see [skills/go-repositories.md](skills/go-repositories.md)). Actions and collectors accept dependencies through `New(...)` and provide default instances through `Get()`. All Actions of a stateful module share its collector. Callers use module entrypoints, not another module's repositories. Trace storage rows and batch results live in `trace/entities`.
-- Trace payloads, raw JSON data and grouped traces also belong to `trace/entities`. `buffer/entities.Batch` keeps trace data separately from string buffer record ids; `Trace.Save` receives only trace data. Repository input/output uses Go values, not database-driver types. ObjectID conversion, BSON documents and date conversion stay inside repositories; connections remain in platform. The buffer repository quarantines malformed documents during batch reads, logging quarantine failures while still returning valid traces. BSON helpers are private to that repository; shared JSON and date helpers have no database dependencies.
+- `servers/receiver/internal/modules/{auth,buffer,service,trace,trace_metric,user,watcher}` — Go business modules (layout and boundaries are described in `Go Module Architecture` below). Trace payloads, raw JSON data and grouped traces live in `trace/entities`; `buffer/entities.Batch` keeps trace data separately from string buffer record ids, so `Trace.Save` receives only trace data. The buffer repository quarantines malformed documents during batch reads, logging quarantine failures while still returning valid traces. BSON helpers are private to that repository; shared JSON and date helpers have no database dependencies.
 - `servers/receiver/internal/config` — receiver socket port, transporter batch size and shared connection settings loaded from environment on first access, plus hardcoded MongoDB/ClickHouse storage names (MySQL tables live in Jet's `internal/platform/mysql/gen/table`). Load `.env` before resolving modules or connections. `TRANSPORTER_BATCH_SIZE` defaults to 5000 and `MYSQL_MAX_CONNECTIONS` defaults to 70 when empty or invalid.
 - `servers/receiver/internal/platform/{mysql,mongodb,clickhouse}` — database connections, generated Go Jet MySQL tables/models (`internal/platform/mysql/gen`), and ClickHouse HTTP transport. Service lookups and watchers share the MySQL connection (`*sql.DB` with schema-less Jet tables); MongoDB repositories share the traces database connection. Client creation and connection lifecycle belong to platform; repositories receive connections and storage names through constructors. Retries do not classify database errors by type or code. Module errors expose `GetInternalError()` without `Unwrap()`.
 - `servers/receiver/makefile` — local build/run (`build`, `stats-build`, `http-build`), Jet generation (`jet-gen`), format (`fmt`), and verification (`vet`, `test`, `test-integration`, `check`) commands for the Go binaries.
 - `servers/receiver/.env.testing` and `servers/receiver/internal/testkit` — isolated Go test environment and guard targeting the `testing` Docker Compose services (`make test-prepare`), plus module-local `internal/testfactory` factories (see [skills/go-tests.md](skills/go-tests.md)).
 - `servers/receiver/go.mod` and `servers/receiver/go.sum` — isolated Go module definition and dependencies.
 - `servers/receiver/storage` — receiver-local persistent files such as logs and generated stats.
+
+### Go Module Architecture
+
+Top-level layers inside `servers/receiver`:
+
+- `cmd/*` — independent executable entrypoints and composition roots (`cmd/receiver`, `cmd/http`, `cmd/stats`, `cmd/jetgen`; future `cmd/console`, `cmd/worker`). Each binary imports only the module entrypoints and `infra/<transport>` adapters it actually serves.
+- `pkg/foundation/*` — reusable runtime primitives without business knowledge (`app`, `httpserver`, `logging`).
+- `internal/platform/*` — database clients, connection lifecycle, and generated Go Jet MySQL tables/models (`mysql`, `mongodb`, `clickhouse`).
+- `internal/config` — environment-backed configuration and hardcoded storage names.
+- `internal/modules/<mod>` — isolated business modules.
+
+Standard Go module layout (unused directories need not exist):
+
+- `init.go` — public module facade for cross-module calls only (`Buffer`, `Service`, `Trace`, `TraceMetric`, `User`, `Watcher`). Must not import transport frameworks (`chi`, `validator`, `httpserver`, CLI flags, etc.), so `cmd/receiver` and other binaries never pull unrelated transport dependencies.
+- `entities/` — public module DTOs returned across module boundaries. Immutable: private fields, `New<Type>(...) *<Type>` constructor, pointer-receiver getters only.
+- `infra/<transport>/` — delivery/infrastructure adapters (`infra/http`, future `infra/console`, `infra/jobs`, `infra/listeners`). Because `infra/*` lives under `internal/modules/<mod>`, Go's `internal` visibility rule lets it import `<mod>/internal/*` directly while keeping it outside `<mod>/init.go`. Only the matching binary imports `infra/<transport>` (e.g. `cmd/http` imports `auth/infra/http` and `service/infra/http`).
+- `internal/` — private module implementation:
+  - `deps/` — `Get()` / `New(conn)` wiring for shared repositories and collectors;
+  - `domain/usecases/` — request/command orchestration (`Handle`); calls local Actions/Services and allowed cross-module facades, never repositories directly;
+  - `domain/actions/` & `domain/services/` — business operations; accept dependencies via `New(...)` and expose default singletons via `Get()`; all Actions of a stateful module share its collector;
+  - `objects/` & `parameters/` — internal DTOs and query/mutation parameters (see [skills/go-repositories.md](skills/go-repositories.md));
+  - `repository/` — persistence adapters; repository I/O uses Go values, never driver/BSON/Jet model types; MySQL modules follow the `BuilderMaker` + write `Repository` + read `RawRepository` pattern;
+  - `errors/` — module domain errors exposing `GetInternalError()` without `Unwrap()`;
+  - `testfactory/` — module-local factories for integration tests (see [skills/go-tests.md](skills/go-tests.md)); placed at module root (`<mod>/testfactory`, e.g. `user/testfactory`) only when needed by integration tests in `cmd/*` or other modules.
+
+HTTP request flow in `cmd/http`:
+
+`chi` router → `auth/infra/http` (`Middleware.Handle`, `UserFromContext`) → `<mod>/infra/http` (`Handler.Mount`, `httpserver.DecodeAndValidate`, `resources`, `error_mapper`) → one local `UseCase` → `Actions`/`Services` → `Repository`/`RawRepository` → `internal/platform/*`.
+
+- HTTP handlers use `httpserver.WriteData`, `httpserver.WriteEmpty`, and `httpserver.WriteError`; validation errors return Laravel-compatible `422` (`{"message", "errors"}`).
+- Domain errors are translated to HTTP responses via `httpserver.ErrorMapper` in `<mod>/infra/http/error_mapper.go`; unknown or internal errors return `500` without leaking internal details.
+- Callers across modules always go through the target module's public entrypoint (`init.go`) or `entities/`, never through another module's `internal/` or repositories.
 
 ### Receiver Development Notes
 

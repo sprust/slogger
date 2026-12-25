@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"slogger/internal/modules/auth"
-	"slogger/internal/modules/service"
+	authHttp "slogger/internal/modules/auth/infra/http"
+	serviceHttp "slogger/internal/modules/service/infra/http"
 	userTestFactory "slogger/internal/modules/user/testfactory"
 	"slogger/internal/platform/mysql"
 	"slogger/internal/platform/mysql/gen/table"
@@ -31,8 +31,8 @@ func newTestRouter(t *testing.T) (*testkit.Env, http.Handler, string) {
 	token := tokenFactory.Create(t, userTestFactory.UserTokenOpts{})
 
 	router := newRouter(
-		auth.NewWithConnection(env.Mysql()),
-		service.NewWithConnection(env.Mysql()),
+		authHttp.NewWithConnection(env.Mysql()),
+		serviceHttp.NewWithConnection(env.Mysql()),
 	)
 
 	return env, router, token
@@ -109,8 +109,6 @@ func TestServiceAdminHttpAuthAndTokenTouch(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code)
 
 		// Verify token expiry was extended beyond oldExpiry (~5 days from now).
-		authModule := auth.NewWithConnection(env.Mysql())
-		_ = authModule
 		db, err := env.Mysql().DB(context.Background())
 		require.NoError(t, err)
 

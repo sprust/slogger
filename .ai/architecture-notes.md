@@ -35,6 +35,14 @@
   массовые запросы не заменяются построчной загрузкой ради единообразия.
 - OpenAPI строится зарегистрированными источниками для admin API. Go receiver
   не входит в Laravel-генерацию. Артефакты обновляются только генератором.
+- Go-сервис в `servers/receiver` состоит из отдельных бинарников (`cmd/receiver`,
+  `cmd/http`, `cmd/stats`, `cmd/jetgen`) и изолированных модулей в
+  `internal/modules/<mod>`. Публичный фасад `init.go` содержит только межмодульный
+  контракт без транспортных зависимостей; транспортные адаптеры вынесены в
+  `internal/modules/<mod>/infra/<transport>` (`infra/http`, будущие `infra/console`,
+  `infra/jobs`, `infra/listeners`) и подключаются только из соответствующего бинарника.
+  Подробности — в [README.md](README.md), [гайде Go-репозиториев](skills/go-repositories.md)
+  и [гайде Go-тестов](skills/go-tests.md).
 - Тесты используют статический .env.testing, guarded bootstrap, изолированные
   tmpfs-хранилища и readonly factories. Подробности — в [гайде тестов](skills/tests.md).
 
