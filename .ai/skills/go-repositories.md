@@ -1,0 +1,72 @@
+# Go-репозитории SLogger (`servers/receiver`)
+
+Читать перед созданием или расширением MySQL-репозиториев в `servers/receiver`
+вместе с [README.md](../README.md).
+
+## Область применения
+
+- **Все MySQL-модули** (`services`, `watchers`, и переносимые таблицы `users`,
+  `user_tokens`, `mcps`, `notification_channels`, `settings`) используют
+  единый комплект репозиториев поверх `go-jet/jet/v2` и `*mysql.Connection`.
+- Специализированные потоковые/аналитические хранилища (`buffer`, `pendingTraces`,
+  `traceMetrics`, `watcherTimelines`, ClickHouse `traces`) сохраняют свои
+  специализированные репозитории без искусственного дробления.
+
+## Комплект файлов на сущность
+
+В модуле `internal/modules/<module>/internal/`:
+
+1. `objects/raw_<entity>.go` (пакет `objects`) — `Raw<Entity>`: точное зеркало
+   колонок таблицы в порядке миграции, без `DeletedAt` и без вычисляемых/связанных
+   полей. Сюда же кладутся будущие `Detail<Entity>` DTO. (Публичные DTO,
+   отдаваемые наружу через фасад `init.go`, живут вне `internal/`, как `entities/`.)
+2. `parameters/find_<entity>_params.go` (пакет `parameters`) — `<Entity>SortField`,
+   `<Entity>Sort`, `Find<Entity>Params`:
+   - скалярные и списочные фильтры — указатели (`*int`, `*string`, `*bool`, `*[]int`),
+     где `nil` означает «фильтр не задан», а указатель на пустой или `nil`-слайс
+     (`*[]int` с `len(*ids) == 0`) — явно заданный пустой список (`WHERE FALSE`);
+   - `Sort []<Entity>Sort`, `Limit *int64`, `Offset *int64`.
+   - для мутаций — `Create<Entity>Params`, `Update<Entity>Params` или
+     `PartialUpdate<Entity>Params` (с `mysql.Optional[T]` для различения
+     «не передано» и явного `nil`).
+3. `repository/` (или `repository/<entity>_repository/`, если в модуле несколько
+   репозиториев):
+   - `builder_maker.go` — **приватный** `<entity>BuilderMaker` с одним приватным
+     методом `make(stmt jetmysql.SelectStatement, params parameters.Find<Entity>Params) jetmysql.SelectStatement`:
+     - собирает `WHERE` через `mysql.And(...)`, `ORDER BY` через `mysql.OrderByColumn(...)`,
+       `LIMIT` и `OFFSET`;
+     - для `*[]T` с `len(*v) == 0` добавляет `jetmysql.Bool(false)`, чтобы не
+       генерировать невалидный `IN ()`;
+     - пустой `Sort` не добавляет `ORDER BY`;
+     - для таблиц с `deleted_at` по умолчанию добавляет `DeletedAt.IS_NULL()`,
+       если не передан `WithDeleted: true`.
+   - `raw_repository.go` — read-side (`Raw<Entity>Repository` / `MysqlRaw<Entity>Repository`):
+     - принимает `*mysql.Connection`, внутри создаёт `&<entity>BuilderMaker{}`;
+     - методы: `FindOne`, `FindMany`, `Count` (возвращают `objects.Raw<Entity>`);
+     - `Count` обнуляет `Sort`/`Limit`/`Offset` на локальной копии `params`
+       перед вызовом `builderMaker.make(...)`;
+     - `FindOne` возвращает `(nil, nil)` при `qrm.ErrNoRows` (ошибку NotFound
+       формирует `Domain`);
+     - маппинг `modelToRaw(model.<Table>) objects.Raw<Entity>` приватный; типы
+       `gen/model` не выходят за пределы пакета репозитория.
+   - `repository.go` — write-side (`<Entity>Repository` / `Mysql<Entity>Repository`):
+     - принимает `*mysql.Connection`, внутри создаёт `&<entity>BuilderMaker{}`;
+     - всегда содержит `Exists(ctx, params) (bool, error)` через `builderMaker.make(...)`
+       (с обнулением `Sort`/`Limit`/`Offset` на копии `params` и `.LIMIT(1)`);
+     - мутации (`Create`, `Update`, точечные `Update*`, `Delete`) возвращают
+       только примитив/ID/bool/error, не DTO сущности;
+     - транзакции выполняются внутри репозитория через `conn.WithTx(ctx, ...)`.
+   - `detail_repository.go` *(ситуативно)* — создаётся только когда реально нужно
+     представление с `JOIN` и денормализованным DTO из `objects`, переиспользует
+     тот же приватный `<entity>BuilderMaker`.
+
+## Инварианты
+
+- Репозиторий не внедряет другой репозиторий; оркестрация нескольких хранилищ —
+  в `Domain` (Actions/Services).
+- Модульный `deps.Get()` регистрирует `<Entity>Repository` и `Raw<Entity>Repository`;
+  приватный `<entity>BuilderMaker` остаётся инкапсулированным внутри пакета репозитория.
+- Таблицы Jet работают без хардкода имени БД (`table.UseSchema("")` вызывается
+  в `internal/platform/mysql`). После изменения схемы MySQL — `make jet-gen`
+  в `servers/receiver`.
+- Проверка: `make check` и `make build stats-build` в `servers/receiver`.

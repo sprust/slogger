@@ -16,8 +16,6 @@ type Config interface {
 	Username() string
 	Password() string
 	MaxConnections() int
-	TableServices() string
-	TableWatchers() string
 }
 
 type mysql struct {
@@ -27,8 +25,6 @@ type mysql struct {
 	username       string
 	password       string
 	maxConnections int
-	tableServices  string
-	tableWatchers  string
 }
 
 func Get() Config {
@@ -46,8 +42,6 @@ func Get() Config {
 			username:       os.Getenv("MYSQL_USERNAME"),
 			password:       os.Getenv("MYSQL_PASSWORD"),
 			maxConnections: maxConnections,
-			tableServices:  "services",
-			tableWatchers:  "watchers",
 		}
 	})
 
@@ -76,12 +70,4 @@ func (c *mysql) Password() string {
 
 func (c *mysql) MaxConnections() int {
 	return c.maxConnections
-}
-
-func (c *mysql) TableServices() string {
-	return c.tableServices
-}
-
-func (c *mysql) TableWatchers() string {
-	return c.tableWatchers
 }

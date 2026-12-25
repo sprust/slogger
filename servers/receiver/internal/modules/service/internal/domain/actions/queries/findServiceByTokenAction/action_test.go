@@ -5,26 +5,36 @@ import (
 	"errors"
 	"slogger/internal/modules/service/internal/domain/services/tokenCache"
 	serviceErrors "slogger/internal/modules/service/internal/errors"
+	"slogger/internal/modules/service/internal/objects"
+	"slogger/internal/modules/service/internal/parameters"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-type fakeServiceRepo struct {
+type fakeRawServiceRepo struct {
 	calls atomic.Int32
-	fn    func(ctx context.Context, token string) (int, error)
+	fn    func(ctx context.Context, params parameters.FindServiceParams) (*objects.RawService, error)
 }
 
-func (f *fakeServiceRepo) FindIdByToken(ctx context.Context, apiToken string) (int, error) {
+func (f *fakeRawServiceRepo) FindOne(ctx context.Context, params parameters.FindServiceParams) (*objects.RawService, error) {
 	f.calls.Add(1)
-	return f.fn(ctx, apiToken)
+	return f.fn(ctx, params)
+}
+
+func (f *fakeRawServiceRepo) FindMany(context.Context, parameters.FindServiceParams) ([]objects.RawService, error) {
+	return nil, nil
+}
+
+func (f *fakeRawServiceRepo) Count(context.Context, parameters.FindServiceParams) (int64, error) {
+	return 0, nil
 }
 
 func TestHandleRejectsEmptyTokenWithoutQueryingRepository(t *testing.T) {
-	repo := &fakeServiceRepo{
-		fn: func(context.Context, string) (int, error) {
-			return 0, nil
+	repo := &fakeRawServiceRepo{
+		fn: func(context.Context, parameters.FindServiceParams) (*objects.RawService, error) {
+			return nil, nil
 		},
 	}
 
@@ -46,12 +56,12 @@ func TestHandleRejectsEmptyTokenWithoutQueryingRepository(t *testing.T) {
 }
 
 func TestHandleCachesFoundTokenUntilExpiry(t *testing.T) {
-	repo := &fakeServiceRepo{
-		fn: func(_ context.Context, token string) (int, error) {
-			if token == "secret" {
-				return 42, nil
+	repo := &fakeRawServiceRepo{
+		fn: func(_ context.Context, params parameters.FindServiceParams) (*objects.RawService, error) {
+			if params.ApiToken != nil && *params.ApiToken == "secret" {
+				return &objects.RawService{Id: 42}, nil
 			}
-			return 0, nil
+			return nil, nil
 		},
 	}
 
@@ -86,15 +96,15 @@ func TestHandleDoesNotCacheErrorsOrNotFound(t *testing.T) {
 	var fail atomic.Bool
 	fail.Store(true)
 
-	repo := &fakeServiceRepo{
-		fn: func(_ context.Context, token string) (int, error) {
+	repo := &fakeRawServiceRepo{
+		fn: func(_ context.Context, params parameters.FindServiceParams) (*objects.RawService, error) {
 			if fail.Load() {
-				return 0, dbErr
+				return nil, dbErr
 			}
-			if token == "missing" {
-				return 0, nil
+			if params.ApiToken != nil && *params.ApiToken == "missing" {
+				return nil, nil
 			}
-			return 7, nil
+			return &objects.RawService{Id: 7}, nil
 		},
 	}
 
@@ -120,9 +130,9 @@ func TestHandleDoesNotCacheErrorsOrNotFound(t *testing.T) {
 }
 
 func TestHandleConcurrentAccess(t *testing.T) {
-	repo := &fakeServiceRepo{
-		fn: func(context.Context, string) (int, error) {
-			return 9, nil
+	repo := &fakeRawServiceRepo{
+		fn: func(context.Context, parameters.FindServiceParams) (*objects.RawService, error) {
+			return &objects.RawService{Id: 9}, nil
 		},
 	}
 

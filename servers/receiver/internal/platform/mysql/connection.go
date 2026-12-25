@@ -2,15 +2,21 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"net"
 	"slogger/internal/config"
+	"slogger/internal/platform/mysql/gen/table"
 	"slogger/pkg/foundation/errs"
 	"sync"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
-	"github.com/jmoiron/sqlx"
 )
+
+func init() {
+	// Keep queries bound to the database from DSN instead of the schema name used during code generation.
+	table.UseSchema("")
+}
 
 const (
 	dialTimeout     = 5 * time.Second
@@ -30,7 +36,7 @@ type Connection struct {
 	password       string
 	maxConnections int
 
-	db    *sqlx.DB
+	db    *sql.DB
 	mutex sync.RWMutex
 }
 
@@ -79,11 +85,12 @@ func (c *Connection) dsn() string {
 	cfg.Timeout = dialTimeout
 	cfg.ReadTimeout = ioTimeout
 	cfg.WriteTimeout = ioTimeout
+	cfg.ParseTime = true
 
 	return cfg.FormatDSN()
 }
 
-func (c *Connection) DB(ctx context.Context) (*sqlx.DB, error) {
+func (c *Connection) DB(ctx context.Context) (*sql.DB, error) {
 	c.mutex.RLock()
 	db := c.db
 	c.mutex.RUnlock()
@@ -99,9 +106,15 @@ func (c *Connection) DB(ctx context.Context) (*sqlx.DB, error) {
 		return c.db, nil
 	}
 
-	db, err := sqlx.ConnectContext(ctx, "mysql", c.dsn())
+	db, err := sql.Open("mysql", c.dsn())
 
 	if err != nil {
+		return nil, errs.Err(err)
+	}
+
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+
 		return nil, errs.Err(err)
 	}
 
@@ -116,6 +129,40 @@ func (c *Connection) DB(ctx context.Context) (*sqlx.DB, error) {
 	c.db = db
 
 	return c.db, nil
+}
+
+func (c *Connection) WithTx(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error) error {
+	db, err := c.DB(ctx)
+
+	if err != nil {
+		return err
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+
+	if err != nil {
+		return errs.Err(err)
+	}
+
+	committed := false
+
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+
+	if err := fn(ctx, tx); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return errs.Err(err)
+	}
+
+	committed = true
+
+	return nil
 }
 
 func (c *Connection) Close() error {

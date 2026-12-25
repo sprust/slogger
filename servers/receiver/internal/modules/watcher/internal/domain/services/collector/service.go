@@ -2,11 +2,13 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
 	"slices"
 	"slogger/internal/modules/watcher/internal/deps"
+	"slogger/internal/modules/watcher/internal/parameters"
 	"slogger/internal/modules/watcher/internal/repository/watcher_repository"
 	"slogger/internal/modules/watcher/internal/repository/watcher_timeline_repository"
 	"slogger/pkg/foundation/errs"
@@ -16,6 +18,25 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// Match is the entire contract between the panel and this service: the filter of one
+// watcher, as the `trace_match` column carries it.
+//
+// Version is read rather than assumed. A panel newer than this binary can write a shape
+// this code would misread, and a filter misread is a watcher quietly counting the wrong
+// traces — which nobody would notice, because the number it produces looks like a number.
+type Match struct {
+	Version    int      `json:"v"`
+	ServiceIds []int    `json:"service_ids"`
+	Types      []string `json:"types"`
+	Tags       []string `json:"tags"`
+	Statuses   []string `json:"statuses"`
+}
+
+type compiledWatcher struct {
+	id    int
+	match Match
+}
 
 const (
 	// BucketSize is the resolution of a watcher's line. Everything the panel asks of it —
@@ -125,7 +146,7 @@ func Get() *Service {
 		dependencies := deps.Get()
 
 		instance = New(
-			dependencies.WatcherRepository,
+			dependencies.RawWatcherRepository,
 			dependencies.WatcherTimelineRepository,
 		)
 	})
@@ -133,12 +154,12 @@ func Get() *Service {
 	return instance
 }
 
-func New(watchers watcher_repository.Repository, timelines watcher_timeline_repository.Repository) *Service {
+func New(rawWatchers watcher_repository.RawWatcherRepository, timelines watcher_timeline_repository.Repository) *Service {
 	return &Service{
-		watchers:  watchers,
-		timelines: timelines,
-		buckets:   make(map[bucketKey]*bucketState),
-		skipped:   make(map[int]int),
+		rawWatchers: rawWatchers,
+		timelines:   timelines,
+		buckets:     make(map[bucketKey]*bucketState),
+		skipped:     make(map[int]int),
 	}
 }
 
@@ -148,8 +169,8 @@ func New(watchers watcher_repository.Repository, timelines watcher_timeline_repo
 // windows. It reads one column, filters on four dimensions, and adds numbers. Everything
 // that turns those numbers into "something is wrong" lives in the panel.
 type Service struct {
-	watchers  watcher_repository.Repository
-	timelines watcher_timeline_repository.Repository
+	rawWatchers watcher_repository.RawWatcherRepository
+	timelines   watcher_timeline_repository.Repository
 
 	// Read on the hot path before anything else, so an installation with no watchers pays
 	// one atomic load per trace and nothing more.
@@ -202,18 +223,45 @@ func (s *Service) Run(ctx context.Context) {
 //
 // A failure leaves the previous set in place: collecting against a filter that is thirty
 // seconds stale is better than collecting against none.
+//
+// A row whose json will not parse is skipped and logged rather than failing the whole
+// read: one broken watcher must not stop the others from being collected for.
 func (s *Service) Reload(ctx context.Context) error {
-	watchers, read, err := s.watchers.FindEnabled(ctx)
+	enabled := true
+	hasTraceMatch := true
+
+	rows, err := s.rawWatchers.FindMany(ctx, parameters.FindWatcherParams{
+		Enabled:       &enabled,
+		HasTraceMatch: &hasTraceMatch,
+	})
 
 	if err != nil {
 		return errs.Err(err)
 	}
 
+	watchers := make([]compiledWatcher, 0, len(rows))
+
+	for _, item := range rows {
+		if item.TraceMatch == nil {
+			continue
+		}
+
+		var match Match
+
+		if err := json.Unmarshal([]byte(*item.TraceMatch), &match); err != nil {
+			slog.Error(errs.Err(err).Error(), "watcher", item.Id)
+
+			continue
+		}
+
+		watchers = append(watchers, compiledWatcher{id: item.Id, match: match})
+	}
+
 	// Rows came back and not one of them could be read: the shape of `trace_match`
 	// changed under us. Taken as a failure rather than as "there are no watchers", which
 	// would switch collection off for every one of them and drop what is held.
-	if read > 0 && len(watchers) == 0 {
-		return errs.Err(fmt.Errorf("all %d watcher rows failed to read", read))
+	if len(rows) > 0 && len(watchers) == 0 {
+		return errs.Err(fmt.Errorf("all %d watcher rows failed to read", len(rows)))
 	}
 
 	s.compile(watchers)
@@ -225,35 +273,35 @@ func (s *Service) Reload(ctx context.Context) error {
 //
 // Split from Reload so that what it does can be exercised without a database: everything
 // this service gets wrong is wrong here.
-func (s *Service) compile(watchers []watcher_repository.Watcher) {
+func (s *Service) compile(watchers []compiledWatcher) {
 	bySignature := make(map[string]*matcher, len(watchers))
 	order := make([]string, 0, len(watchers))
 	known := make(map[int]struct{}, len(watchers))
 	nextSkipped := make(map[int]int)
 
 	for _, watcher := range watchers {
-		if watcher.Match.Version != supportedMatchVersion {
-			nextSkipped[watcher.Id] = watcher.Match.Version
+		if watcher.match.Version != supportedMatchVersion {
+			nextSkipped[watcher.id] = watcher.match.Version
 
 			continue
 		}
 
-		known[watcher.Id] = struct{}{}
+		known[watcher.id] = struct{}{}
 
-		signature := matchSignature(watcher.Match)
+		signature := matchSignature(watcher.match)
 
 		if existing, ok := bySignature[signature]; ok {
-			existing.watcherIds = append(existing.watcherIds, watcher.Id)
+			existing.watcherIds = append(existing.watcherIds, watcher.id)
 
 			continue
 		}
 
 		bySignature[signature] = &matcher{
-			watcherIds: []int{watcher.Id},
-			serviceIds: intSet(watcher.Match.ServiceIds),
-			types:      stringSet(watcher.Match.Types),
-			tags:       stringSet(watcher.Match.Tags),
-			statuses:   stringSet(watcher.Match.Statuses),
+			watcherIds: []int{watcher.id},
+			serviceIds: intSet(watcher.match.ServiceIds),
+			types:      stringSet(watcher.match.Types),
+			tags:       stringSet(watcher.match.Tags),
+			statuses:   stringSet(watcher.match.Statuses),
 		}
 
 		order = append(order, signature)
@@ -697,7 +745,7 @@ func groupSignature(serviceId int, traceType string, tags []string) (string, []s
 // matchSignature is what makes two watchers asking the same question share one matcher.
 // Length-prefixing every list and element avoids delimiter collisions and keeps an
 // unrestricted filter (nil/empty) distinct from one explicitly matching "".
-func matchSignature(match watcher_repository.Match) string {
+func matchSignature(match Match) string {
 	serviceIds := append([]int(nil), match.ServiceIds...)
 	slices.Sort(serviceIds)
 	serviceIds = slices.Compact(serviceIds)

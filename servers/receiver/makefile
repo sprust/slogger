@@ -17,3 +17,19 @@ stats-build:
 
 stats-bin-start:
 	./bin/stats ${c}
+
+jet-gen:
+	go run ./cmd/jetgen/main.go
+
+test:
+	go test ./... ${c}
+
+vet:
+	go vet ./...
+
+fmt:
+	gofmt -w .
+
+check:
+	make vet
+	make test

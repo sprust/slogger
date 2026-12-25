@@ -1,7 +1,6 @@
 package deps
 
 import (
-	"slogger/internal/config"
 	"slogger/internal/modules/service/internal/repository"
 	"slogger/internal/platform/mysql"
 	"sync"
@@ -11,16 +10,17 @@ var once sync.Once
 var instance *Deps
 
 type Deps struct {
-	ServiceRepository repository.ServiceRepository
+	ServiceRepository    repository.ServiceRepository
+	RawServiceRepository repository.RawServiceRepository
 }
 
 func Get() *Deps {
 	once.Do(func() {
+		conn := mysql.Get()
+
 		instance = &Deps{
-			ServiceRepository: repository.NewMysqlServiceRepository(
-				mysql.Get(),
-				config.Get().Mysql().TableServices(),
-			),
+			ServiceRepository:    repository.NewMysqlServiceRepository(conn),
+			RawServiceRepository: repository.NewMysqlRawServiceRepository(conn),
 		}
 	})
 

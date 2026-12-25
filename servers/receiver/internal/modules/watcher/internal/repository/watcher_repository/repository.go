@@ -2,95 +2,64 @@ package watcher_repository
 
 import (
 	"context"
-	"encoding/json"
-	"log/slog"
-	"slogger/pkg/foundation/errs"
+	"database/sql"
+	"errors"
 
+	jetmysql "github.com/go-jet/jet/v2/mysql"
+
+	"slogger/internal/modules/watcher/internal/parameters"
 	"slogger/internal/platform/mysql"
+	"slogger/internal/platform/mysql/gen/table"
+	"slogger/pkg/foundation/errs"
 )
 
-// Match is the entire contract between the panel and this service: the filter of one
-// watcher, as the `trace_match` column carries it.
-//
-// Version is read rather than assumed. A panel newer than this binary can write a shape
-// this code would misread, and a filter misread is a watcher quietly counting the wrong
-// traces — which nobody would notice, because the number it produces looks like a number.
-type Match struct {
-	Version    int      `json:"v"`
-	ServiceIds []int    `json:"service_ids"`
-	Types      []string `json:"types"`
-	Tags       []string `json:"tags"`
-	Statuses   []string `json:"statuses"`
+type WatcherRepository interface {
+	Exists(ctx context.Context, params parameters.FindWatcherParams) (bool, error)
 }
 
-type Watcher struct {
-	Id    int
-	Match Match
+type MysqlWatcherRepository struct {
+	conn         *mysql.Connection
+	builderMaker *watcherBuilderMaker
 }
 
-type row struct {
-	Id         int    `db:"id"`
-	TraceMatch []byte `db:"trace_match"`
-}
-
-type Repository interface {
-	FindEnabled(ctx context.Context) ([]Watcher, int, error)
-}
-
-func NewMysqlRepository(conn *mysql.Connection, table string) *MysqlRepository {
-	return &MysqlRepository{
-		conn:  conn,
-		table: table,
+func NewMysqlWatcherRepository(conn *mysql.Connection) *MysqlWatcherRepository {
+	return &MysqlWatcherRepository{
+		conn:         conn,
+		builderMaker: &watcherBuilderMaker{},
 	}
 }
 
-type MysqlRepository struct {
-	conn  *mysql.Connection
-	table string
-}
-
-// FindEnabled returns the watchers this service has anything to do with: enabled, not
-// deleted, and carrying a filter. The ones without a filter watch the buffers, which the
-// panel reads for itself.
-//
-// Deleted is soft — the panel keeps the row so that the incidents a watcher left behind
-// still have a name to show against — so it has to be asked for here rather than assumed
-// from the row being gone.
-//
-// A row whose json will not parse is skipped and logged rather than failing the whole
-// read: one broken watcher must not stop the others from being collected for.
-func (r *MysqlRepository) FindEnabled(ctx context.Context) ([]Watcher, int, error) {
+func (r *MysqlWatcherRepository) Exists(ctx context.Context, params parameters.FindWatcherParams) (bool, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
-		return nil, 0, errs.Err(err)
+		return false, errs.Err(err)
 	}
 
-	var rows []row
+	query, args := r.existsStatement(params).Sql()
 
-	err = db.SelectContext(
-		ctx,
-		&rows,
-		"SELECT id, trace_match FROM "+r.table+" WHERE enabled = 1 AND deleted_at IS NULL AND trace_match IS NOT NULL",
-	)
+	var exists int
+
+	err = db.QueryRowContext(ctx, query, args...).Scan(&exists)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 
 	if err != nil {
-		return nil, 0, errs.Err(err)
+		return false, errs.Err(err)
 	}
 
-	watchers := make([]Watcher, 0, len(rows))
+	return true, nil
+}
 
-	for _, item := range rows {
-		var match Match
+func (r *MysqlWatcherRepository) existsStatement(params parameters.FindWatcherParams) jetmysql.SelectStatement {
+	params.Sort = nil
+	params.Limit = nil
+	params.Offset = nil
 
-		if err := json.Unmarshal(item.TraceMatch, &match); err != nil {
-			slog.Error(errs.Err(err).Error(), "watcher", item.Id)
-
-			continue
-		}
-
-		watchers = append(watchers, Watcher{Id: item.Id, Match: match})
-	}
-
-	return watchers, len(rows), nil
+	return r.builderMaker.make(
+		jetmysql.SELECT(jetmysql.Int(1)).FROM(table.Watchers),
+		params,
+	).LIMIT(1)
 }

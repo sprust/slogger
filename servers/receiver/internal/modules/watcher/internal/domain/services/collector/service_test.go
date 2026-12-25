@@ -3,7 +3,8 @@ package collector
 import (
 	"context"
 	"math"
-	"slogger/internal/modules/watcher/internal/repository/watcher_repository"
+	"slogger/internal/modules/watcher/internal/objects"
+	"slogger/internal/modules/watcher/internal/parameters"
 	"slogger/internal/modules/watcher/internal/repository/watcher_timeline_repository"
 	"strconv"
 	"testing"
@@ -105,9 +106,9 @@ func TestStatusAndTypeHaveToHoldTogether(t *testing.T) {
 }
 
 func TestFiltersDifferingOnlyInStatusesAreDifferentMatchers(t *testing.T) {
-	first := matchSignature(watcher_repository.Match{Types: []string{"http"}, Statuses: []string{"failed"}})
-	second := matchSignature(watcher_repository.Match{Types: []string{"http"}, Statuses: []string{"success"}})
-	third := matchSignature(watcher_repository.Match{Types: []string{"http"}, Tags: []string{"failed"}})
+	first := matchSignature(Match{Types: []string{"http"}, Statuses: []string{"failed"}})
+	second := matchSignature(Match{Types: []string{"http"}, Statuses: []string{"success"}})
+	third := matchSignature(Match{Types: []string{"http"}, Tags: []string{"failed"}})
 
 	if first == second || first == third {
 		t.Fatal("filters that differ in statuses must not share a matcher")
@@ -115,7 +116,7 @@ func TestFiltersDifferingOnlyInStatusesAreDifferentMatchers(t *testing.T) {
 }
 
 func TestAStatusFilteredWatcherCountsByTheStatusOfEachWrite(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2, Statuses: []string{"failed"}})
+	service := newTestService(1, Match{Version: 2, Statuses: []string{"failed"}})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 	duration := 1.0
@@ -135,7 +136,7 @@ func TestAStatusFilteredWatcherCountsByTheStatusOfEachWrite(t *testing.T) {
 }
 
 func TestAWatcherOfTheOldFilterVersionIsNotCollectedFor(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 1})
+	service := newTestService(1, Match{Version: 1})
 
 	if service.active.Load() {
 		t.Fatal("a watcher with a filter of the old version must not make the service active")
@@ -145,13 +146,13 @@ func TestAWatcherOfTheOldFilterVersionIsNotCollectedFor(t *testing.T) {
 // Two watchers asking the same question share one matcher, whatever order their lists
 // were written in.
 func TestTheSameFilterWrittenDifferentlyIsTheSameMatcher(t *testing.T) {
-	first := matchSignature(watcher_repository.Match{
+	first := matchSignature(Match{
 		ServiceIds: []int{7, 3},
 		Types:      []string{"db", "http"},
 		Tags:       []string{"b", "a"},
 	})
 
-	second := matchSignature(watcher_repository.Match{
+	second := matchSignature(Match{
 		ServiceIds: []int{3, 7},
 		Types:      []string{"http", "db"},
 		Tags:       []string{"a", "b"},
@@ -167,15 +168,15 @@ func TestTheSameFilterWrittenDifferentlyIsTheSameMatcher(t *testing.T) {
 // like a watcher on the two tags "a" and "b" — they were folded into one matcher, and the
 // second then collected the first's traffic under a filter nobody gave it.
 func TestATagContainingASeparatorDoesNotCollideWithTwoTags(t *testing.T) {
-	first := matchSignature(watcher_repository.Match{Tags: []string{"a,b"}})
-	second := matchSignature(watcher_repository.Match{Tags: []string{"a", "b"}})
+	first := matchSignature(Match{Tags: []string{"a,b"}})
+	second := matchSignature(Match{Tags: []string{"a", "b"}})
 
 	if first == second {
 		t.Fatalf("two different tag filters produced the same signature: %q", first)
 	}
 
-	withTypes := matchSignature(watcher_repository.Match{Types: []string{"a|b"}})
-	withTags := matchSignature(watcher_repository.Match{Types: []string{"a"}, Tags: []string{"b"}})
+	withTypes := matchSignature(Match{Types: []string{"a|b"}})
+	withTags := matchSignature(Match{Types: []string{"a"}, Tags: []string{"b"}})
 
 	if withTypes == withTags {
 		t.Fatalf("a type and a tag ran together into one signature: %q", withTypes)
@@ -183,8 +184,8 @@ func TestATagContainingASeparatorDoesNotCollideWithTwoTags(t *testing.T) {
 }
 
 func TestDifferentFiltersAreDifferentMatchers(t *testing.T) {
-	first := matchSignature(watcher_repository.Match{Types: []string{"http"}})
-	second := matchSignature(watcher_repository.Match{Tags: []string{"http"}})
+	first := matchSignature(Match{Types: []string{"http"}})
+	second := matchSignature(Match{Tags: []string{"http"}})
 
 	if first == second {
 		t.Fatal("a type filter and a tag filter of the same word must not collide")
@@ -195,7 +196,7 @@ func TestDifferentFiltersAreDifferentMatchers(t *testing.T) {
 // only the first of those is a new trace. Counting both would double every number the
 // watchers are built on.
 func TestATraceIsCountedOnceAndItsDurationArrivesLater(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 3, 0, time.UTC)
 	duration := 12.5
@@ -221,7 +222,7 @@ func TestATraceIsCountedOnceAndItsDurationArrivesLater(t *testing.T) {
 // own window used to land in a bucket the window could never reach, so the slower the
 // trace the more certainly nothing was raised.
 func TestADurationLandsInTheBucketItBecameTrueIn(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 	duration := 600.0
@@ -239,7 +240,7 @@ func TestADurationLandsInTheBucketItBecameTrueIn(t *testing.T) {
 // A duration from a clock running ahead is clamped, like the start already was: a bucket
 // in the future is one no window ever closes over.
 func TestADurationRunningPastNowIsClamped(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Now().UTC().Add(-time.Second)
 	duration := 3600.0
@@ -260,7 +261,7 @@ func TestADurationRunningPastNowIsClamped(t *testing.T) {
 // An update that brings nothing — no duration, and not a new trace — must not conjure a
 // bucket out of nothing: an empty bucket in the line reads as "traces were seen here".
 func TestAnUpdateWithoutADurationRecordsNothing(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	service.AddTrace(1, "trace-1", "http", nil, "", nil, time.Now().UTC(), false)
 
@@ -274,7 +275,7 @@ func TestAnUpdateWithoutADurationRecordsNothing(t *testing.T) {
 // flush writes it, sitting at the tail of the line where the panel's cutoff — which
 // deletes by "older than" — can never reach it, holding a slot in the 720-bucket ceiling.
 func TestATraceFromTheFutureLandsInTheCurrentBucket(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	service.AddTrace(1, "trace-1", "http", nil, "", nil, time.Now().UTC().AddDate(1, 0, 0), true)
 
@@ -286,7 +287,7 @@ func TestATraceFromTheFutureLandsInTheCurrentBucket(t *testing.T) {
 }
 
 func TestTracesOfDifferentShapesLandInDifferentGroups(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -308,7 +309,7 @@ func TestTracesOfDifferentShapesLandInDifferentGroups(t *testing.T) {
 // The tags of a group are the ones its signature was built from, so two traces carrying
 // the same tags in a different order are one shape rather than two.
 func TestTagOrderDoesNotSplitAGroup(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -329,7 +330,7 @@ func TestTagOrderDoesNotSplitAGroup(t *testing.T) {
 // The group keeps the name of its slowest trace: that is what lets the panel point at
 // something instead of only reporting a number.
 func TestAGroupKeepsTheSlowestTrace(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -354,7 +355,7 @@ func TestAGroupKeepsTheSlowestTrace(t *testing.T) {
 // The slowest trace is filed under the moment it finished, and found by the moment it
 // started. Both have to travel together, or the panel looks for it in the wrong hour.
 func TestAGroupDatesItsSlowestTraceByItsStart(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	quickStart := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 	slowStart := time.Date(2026, 9, 7, 9, 0, 30, 0, time.UTC)
@@ -378,7 +379,7 @@ func TestAGroupDatesItsSlowestTraceByItsStart(t *testing.T) {
 
 // A shape whose traces have only started has no slowest trace, and so no date to give.
 func TestAGroupWithoutAFinishedTraceHasNoDate(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	service.AddTrace(1, "running", "http", nil, "", nil, time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC), true)
 
@@ -392,7 +393,7 @@ func TestAGroupWithoutAFinishedTraceHasNoDate(t *testing.T) {
 // The rollup is capped, and the cap must not cost the bucket its count: the breakdown is
 // a convenience, the number is the measurement.
 func TestTheRollupIsCappedButTheCountStaysExact(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -412,7 +413,7 @@ func TestTheRollupIsCappedButTheCountStaysExact(t *testing.T) {
 }
 
 func TestTracesFallIntoTheBucketOfTheirLoggedAt(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	base := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -444,7 +445,7 @@ func TestTracesFallIntoTheBucketOfTheirLoggedAt(t *testing.T) {
 // A bucket that is still open is not written: a partial one, read as a window, looks like
 // a drop in traffic.
 func TestAnOpenBucketIsNotWrittenYet(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	service.AddTrace(1, "trace-1", "http", nil, "", nil, time.Now().UTC(), true)
 
@@ -459,7 +460,7 @@ func TestAnOpenBucketIsNotWrittenYet(t *testing.T) {
 
 // A filter this binary cannot read is refused rather than guessed at.
 func TestAWatcherOfAnUnknownFilterVersionIsNotCollectedFor(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: supportedMatchVersion + 1})
+	service := newTestService(1, Match{Version: supportedMatchVersion + 1})
 
 	if service.active.Load() {
 		t.Fatal("a watcher with an unreadable filter must not make the service active")
@@ -474,7 +475,7 @@ func TestAWatcherOfAnUnknownFilterVersionIsNotCollectedFor(t *testing.T) {
 
 // Drop collected buckets when their watcher is gone so a flush cannot recreate its history.
 func TestBucketsOfAWatcherThatIsGoneAreDropped(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	service.AddTrace(1, "trace-1", "http", nil, "", nil, time.Now().UTC(), true)
 
@@ -486,13 +487,13 @@ func TestBucketsOfAWatcherThatIsGoneAreDropped(t *testing.T) {
 }
 
 // Precompiled filters keep these tests independent of storage.
-func newTestService(watcherId int, match watcher_repository.Match) *Service {
+func newTestService(watcherId int, match Match) *Service {
 	service := &Service{
 		buckets: make(map[bucketKey]*bucketState),
 		skipped: make(map[int]int),
 	}
 
-	service.compile([]watcher_repository.Watcher{{Id: watcherId, Match: match}})
+	service.compile([]compiledWatcher{{id: watcherId, match: match}})
 
 	return service
 }
@@ -567,7 +568,7 @@ func TestAGroupWithoutTagsCarriesAnEmptyList(t *testing.T) {
 // does not look at service ids at all — the split into byService and global is what does
 // it, so a mistake there would make every scoped watcher watch everything.
 func TestAScopedWatcherIsNotFedAnotherServicesTraces(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2, ServiceIds: []int{3}})
+	service := newTestService(1, Match{Version: 2, ServiceIds: []int{3}})
 
 	service.AddTrace(4, "other-service", "http", nil, "", nil, time.Now().UTC(), true)
 
@@ -586,7 +587,7 @@ func TestAScopedWatcherIsNotFedAnotherServicesTraces(t *testing.T) {
 // arrived twenty-first was then dropped from the breakdown entirely, which is the one
 // trace a slow_traces watcher is looking for.
 func TestAFullBucketMakesRoomForASlowerShape(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 	quick := 0.1
@@ -622,7 +623,7 @@ func TestAFullBucketMakesRoomForASlowerShape(t *testing.T) {
 // cap on durMax alone compares zero with zero, never holds, and leaves the choice to map
 // order. The busiest shape of the window was then as likely to go as one seen once.
 func TestAFullBucketOfUnfinishedTracesKeepsTheBusiestShape(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -659,7 +660,7 @@ func TestAFullBucketOfUnfinishedTracesKeepsTheBusiestShape(t *testing.T) {
 // watcher. Past 16MB the driver refuses that update, and the buckets have already left
 // memory, so the flush is lost for every watcher rather than for the oversized one.
 func TestAFlushHandsOverNoMoreThanTheLineHolds(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
@@ -693,9 +694,9 @@ func TestTwoWatchersWithTheSameFilterBothCollect(t *testing.T) {
 		skipped: make(map[int]int),
 	}
 
-	service.compile([]watcher_repository.Watcher{
-		{Id: 1, Match: watcher_repository.Match{Version: 2, Types: []string{"http"}}},
-		{Id: 2, Match: watcher_repository.Match{Version: 2, Types: []string{"http"}}},
+	service.compile([]compiledWatcher{
+		{id: 1, match: Match{Version: 2, Types: []string{"http"}}},
+		{id: 2, match: Match{Version: 2, Types: []string{"http"}}},
 	})
 
 	service.AddTrace(1, "trace", "http", nil, "", nil, time.Now().UTC(), true)
@@ -730,11 +731,11 @@ func TestTheCapSeparatesEquallySlowGroupsByCount(t *testing.T) {
 }
 
 func TestMatchSignatureDistinguishesEmptyFilterFromEmptyStringElement(t *testing.T) {
-	unrestricted := matchSignature(watcher_repository.Match{})
-	emptyType := matchSignature(watcher_repository.Match{Types: []string{""}})
-	emptyTag := matchSignature(watcher_repository.Match{Tags: []string{""}})
-	nullByte := matchSignature(watcher_repository.Match{Types: []string{"a\x00b"}})
-	splitNull := matchSignature(watcher_repository.Match{Types: []string{"a", "b"}})
+	unrestricted := matchSignature(Match{})
+	emptyType := matchSignature(Match{Types: []string{""}})
+	emptyTag := matchSignature(Match{Tags: []string{""}})
+	nullByte := matchSignature(Match{Types: []string{"a\x00b"}})
+	splitNull := matchSignature(Match{Types: []string{"a", "b"}})
 
 	if unrestricted == emptyType || unrestricted == emptyTag || emptyType == emptyTag {
 		t.Fatalf("unrestricted and empty-string filters collided: %q / %q / %q", unrestricted, emptyType, emptyTag)
@@ -745,7 +746,7 @@ func TestMatchSignatureDistinguishesEmptyFilterFromEmptyStringElement(t *testing
 }
 
 func TestAFullBucketOfSlowGroupsDoesNotEvictForAFastNewcomer(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 	slow := 10.0
@@ -771,7 +772,7 @@ func TestAFullBucketOfSlowGroupsDoesNotEvictForAFastNewcomer(t *testing.T) {
 }
 
 func TestAddTraceIgnoresInvalidDurations(t *testing.T) {
-	service := newTestService(1, watcher_repository.Match{Version: 2})
+	service := newTestService(1, Match{Version: 2})
 	at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC)
 
 	for _, bad := range []float64{-1.5, math.NaN(), math.Inf(1), math.Inf(-1)} {
@@ -802,7 +803,7 @@ func TestFlushRespectsTighterCallerDeadline(t *testing.T) {
 	}
 
 	service := New(nil, repo)
-	service.compile([]watcher_repository.Watcher{{Id: 1, Match: watcher_repository.Match{Version: 2}}})
+	service.compile([]compiledWatcher{{id: 1, match: Match{Version: 2}}})
 	service.AddTrace(1, "trace-1", "http", nil, "", nil, time.Date(2026, 9, 7, 10, 0, 0, 0, time.UTC), true)
 
 	callerCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -814,5 +815,52 @@ func TestFlushRespectsTighterCallerDeadline(t *testing.T) {
 
 	if time.Until(seenDeadline) > time.Second {
 		t.Fatalf("Flush ignored tighter caller deadline: remaining=%v", time.Until(seenDeadline))
+	}
+}
+
+type fakeRawWatcherRepo struct {
+	rows []objects.RawWatcher
+	err  error
+}
+
+func (f *fakeRawWatcherRepo) FindOne(context.Context, parameters.FindWatcherParams) (*objects.RawWatcher, error) {
+	return nil, nil
+}
+
+func (f *fakeRawWatcherRepo) FindMany(context.Context, parameters.FindWatcherParams) ([]objects.RawWatcher, error) {
+	return f.rows, f.err
+}
+
+func (f *fakeRawWatcherRepo) Count(context.Context, parameters.FindWatcherParams) (int64, error) {
+	return 0, nil
+}
+
+func TestReloadSkipsBrokenJsonAndFailsWhenAllRowsAreUnreadable(t *testing.T) {
+	bad := "{broken"
+	good := `{"v":2,"types":["http"]}`
+
+	service := New(&fakeRawWatcherRepo{
+		rows: []objects.RawWatcher{
+			{Id: 1, TraceMatch: &bad},
+			{Id: 2, TraceMatch: &good},
+		},
+	}, nil)
+
+	if err := service.Reload(context.Background()); err != nil {
+		t.Fatalf("expected Reload to succeed when at least one row parses, got %v", err)
+	}
+
+	if !service.active.Load() {
+		t.Fatal("expected service active after valid watcher reload")
+	}
+
+	allBroken := New(&fakeRawWatcherRepo{
+		rows: []objects.RawWatcher{
+			{Id: 1, TraceMatch: &bad},
+		},
+	}, nil)
+
+	if err := allBroken.Reload(context.Background()); err == nil {
+		t.Fatal("expected Reload to fail when all returned rows have invalid JSON")
 	}
 }

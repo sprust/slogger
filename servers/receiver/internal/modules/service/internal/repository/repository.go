@@ -2,50 +2,64 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+
+	jetmysql "github.com/go-jet/jet/v2/mysql"
+
+	"slogger/internal/modules/service/internal/parameters"
 	"slogger/internal/platform/mysql"
+	"slogger/internal/platform/mysql/gen/table"
+	"slogger/pkg/foundation/errs"
 )
 
 type ServiceRepository interface {
-	FindIdByToken(ctx context.Context, apiToken string) (int, error)
+	Exists(ctx context.Context, params parameters.FindServiceParams) (bool, error)
 }
 
 type MysqlServiceRepository struct {
-	conn  *mysql.Connection
-	table string
+	conn         *mysql.Connection
+	builderMaker *serviceBuilderMaker
 }
 
-func NewMysqlServiceRepository(conn *mysql.Connection, table string) *MysqlServiceRepository {
+func NewMysqlServiceRepository(conn *mysql.Connection) *MysqlServiceRepository {
 	return &MysqlServiceRepository{
-		conn:  conn,
-		table: table,
+		conn:         conn,
+		builderMaker: &serviceBuilderMaker{},
 	}
 }
 
-func (s *MysqlServiceRepository) FindIdByToken(ctx context.Context, apiToken string) (int, error) {
-	db, err := s.conn.DB(ctx)
+func (r *MysqlServiceRepository) Exists(ctx context.Context, params parameters.FindServiceParams) (bool, error) {
+	db, err := r.conn.DB(ctx)
 
 	if err != nil {
-		return 0, err
+		return false, errs.Err(err)
 	}
 
-	var ids []int
+	query, args := r.existsStatement(params).Sql()
 
-	err = db.SelectContext(
-		ctx,
-		&ids,
-		"SELECT id FROM "+s.table+" WHERE api_token = ? LIMIT 1",
-		apiToken,
-	)
+	var exists int
+
+	err = db.QueryRowContext(ctx, query, args...).Scan(&exists)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 
 	if err != nil {
-		return 0, err
+		return false, errs.Err(err)
 	}
 
-	if len(ids) == 0 {
-		return 0, nil
-	}
+	return true, nil
+}
 
-	serviceId := ids[0]
+func (r *MysqlServiceRepository) existsStatement(params parameters.FindServiceParams) jetmysql.SelectStatement {
+	params.Sort = nil
+	params.Limit = nil
+	params.Offset = nil
 
-	return serviceId, nil
+	return r.builderMaker.make(
+		jetmysql.SELECT(jetmysql.Int(1)).FROM(table.Services),
+		params,
+	).LIMIT(1)
 }

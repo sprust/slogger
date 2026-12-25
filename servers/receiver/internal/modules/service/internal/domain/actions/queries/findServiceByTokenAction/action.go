@@ -5,6 +5,7 @@ import (
 	"slogger/internal/modules/service/internal/deps"
 	"slogger/internal/modules/service/internal/domain/services/tokenCache"
 	"slogger/internal/modules/service/internal/errors"
+	"slogger/internal/modules/service/internal/parameters"
 	"slogger/internal/modules/service/internal/repository"
 	"sync"
 )
@@ -13,14 +14,14 @@ var once sync.Once
 var instance *Action
 
 type Action struct {
-	repository repository.ServiceRepository
-	cache      *tokenCache.Cache
+	rawServiceRepository repository.RawServiceRepository
+	cache                *tokenCache.Cache
 }
 
 func Get() *Action {
 	once.Do(func() {
 		instance = New(
-			deps.Get().ServiceRepository,
+			deps.Get().RawServiceRepository,
 			tokenCache.Get(),
 		)
 	})
@@ -28,14 +29,14 @@ func Get() *Action {
 	return instance
 }
 
-func New(repository repository.ServiceRepository, cache *tokenCache.Cache) *Action {
+func New(rawServiceRepository repository.RawServiceRepository, cache *tokenCache.Cache) *Action {
 	if cache == nil {
 		cache = tokenCache.New(tokenCache.DefaultTtl)
 	}
 
 	return &Action{
-		repository: repository,
-		cache:      cache,
+		rawServiceRepository: rawServiceRepository,
+		cache:                cache,
 	}
 }
 
@@ -48,17 +49,19 @@ func (a *Action) Handle(ctx context.Context, token string) (int, errors.Error) {
 		return serviceId, nil
 	}
 
-	serviceId, err := a.repository.FindIdByToken(ctx, token)
+	service, err := a.rawServiceRepository.FindOne(ctx, parameters.FindServiceParams{
+		ApiToken: &token,
+	})
 
 	if err != nil {
 		return 0, errors.Internal(err)
 	}
 
-	if serviceId == 0 {
+	if service == nil {
 		return 0, errors.NotFoundByToken(token)
 	}
 
-	a.cache.Set(token, serviceId)
+	a.cache.Set(token, service.Id)
 
-	return serviceId, nil
+	return service.Id, nil
 }
