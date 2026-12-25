@@ -69,6 +69,25 @@ func doRequest(
 func TestServiceAdminHttpAuthAndTokenTouch(t *testing.T) {
 	env, router, validToken := newTestRouter(t)
 
+	t.Run("CORS preflight returns 204 without auth and regular requests include allow-origin", func(t *testing.T) {
+		preflight := httptest.NewRequest(http.MethodOptions, "/admin-api/services", nil)
+		preflight.Header.Set("Origin", "http://localhost:3075")
+		preflight.Header.Set("Access-Control-Request-Method", http.MethodPatch)
+		preflight.Header.Set("Access-Control-Request-Headers", "Authorization, Content-Type")
+
+		preflightRec := httptest.NewRecorder()
+		router.ServeHTTP(preflightRec, preflight)
+
+		assert.Equal(t, http.StatusNoContent, preflightRec.Code)
+		assert.Equal(t, "*", preflightRec.Header().Get("Access-Control-Allow-Origin"))
+		assert.Equal(t, http.MethodPatch, preflightRec.Header().Get("Access-Control-Allow-Methods"))
+		assert.Equal(t, "Authorization, Content-Type", preflightRec.Header().Get("Access-Control-Allow-Headers"))
+
+		rec := doRequest(router, http.MethodGet, "/admin-api/services", validToken, "")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
+	})
+
 	t.Run("missing or invalid bearer token returns 401", func(t *testing.T) {
 		for _, tc := range []struct {
 			method string

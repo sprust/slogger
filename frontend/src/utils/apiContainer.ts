@@ -1,4 +1,5 @@
 import {Api} from "../api-schema/admin-api-schema.ts";
+import {createGoAdminApi} from "../api-schema/go-admin-api.ts";
 
 export class ApiTokenStorage {
     constructor() {
@@ -66,7 +67,12 @@ export class ApiContainer {
     }
 
     public static get() {
-        return this.client().adminApi
+        const client = this.client()
+
+        return {
+            ...client.adminApi,
+            ...createGoAdminApi(client),
+        }
     }
 
     public static client() {

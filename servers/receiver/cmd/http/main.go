@@ -49,6 +49,7 @@ func newRouter(authMiddleware *authHttp.Middleware, serviceHandler *serviceHttp.
 	router := chi.NewRouter()
 	router.Use(httpserver.Recoverer)
 	router.Use(httpserver.AccessLog)
+	router.Use(httpserver.CORS)
 
 	router.Route("/admin-api", func(r chi.Router) {
 		r.Use(authMiddleware.Handle)

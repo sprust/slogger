@@ -1,10 +1,10 @@
 import {ApiContainer} from "../../../../utils/apiContainer.ts";
-import {AdminApi} from "../../../../api-schema/admin-api-schema.ts";
+import {GoAdminApi} from "../../../../api-schema/go-admin-api.ts";
 import {defineStore} from "pinia";
 import {handleApiRequest} from "../../../../utils/handleApiRequest.ts";
 import {useTraceAggregatorServicesStore} from "../../trace-aggregator/components/services/store/traceAggregatorServicesStore.ts";
 
-export type ServiceDetail = AdminApi.ServicesDetail.ResponseBody['data'];
+export type ServiceDetail = GoAdminApi.ServicesDetail.ResponseBody['data'];
 
 interface ServicesAdminStoreInterface {
     details: Record<number, ServiceDetail>

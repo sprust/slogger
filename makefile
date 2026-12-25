@@ -9,6 +9,8 @@ WORKERS_CLI="docker-compose exec $(WORKERS_SERVICE) "
 RECEIVER_SERVICE="receiver"
 RECEIVER_CLI="docker-compose exec $(RECEIVER_SERVICE) "
 
+GO_HTTP_SERVICE="go-http"
+
 FRONTEND_SERVICE="frontend"
 FRONTEND_CLI="docker-compose run --rm $(FRONTEND_SERVICE) "
 
@@ -31,7 +33,7 @@ setup:
 	docker-compose stop
 	docker-compose down
 	make build
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build
 	make ws-keys-init
 	make up
 	make composer c=install
@@ -258,8 +260,8 @@ receiver-monitor:
 	make art c=receiver:monitor
 
 receiver-build:
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build
-	docker-compose up -d --force-recreate $(RECEIVER_SERVICE)
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build
+	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE)
 
 # sconcur/sconcur is not required directly: sconcur/laravel pins it to an exact
 # version, because the .so and the PHP side cross a protocol boundary that changes

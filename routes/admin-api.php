@@ -16,7 +16,6 @@ use App\Modules\Notification\Infrastructure\Http\Controllers\NotificationChannel
 use App\Modules\Notification\Infrastructure\Http\Controllers\SlackChannelController;
 use App\Modules\Notification\Infrastructure\Http\Controllers\TelegramChannelController;
 use App\Modules\Notification\Infrastructure\Http\Controllers\WebhookChannelController;
-use App\Modules\Service\Infrastructure\Http\Controllers\ServiceController;
 use App\Modules\Setting\Enums\SettingKeyEnum;
 use App\Modules\Setting\Infrastructure\Http\Controllers\SettingController;
 use App\Modules\Tools\Infrastructure\Http\Controllers\ToolLinksController;
@@ -88,40 +87,6 @@ Route::prefix('/tools')
         function () {
             Route::get('/links', ToolLinksController::class)
                 ->name('links');
-        }
-    );
-
-Route::prefix('/services')
-    ->as('services.')
-    ->group(
-        function () {
-            Route::get(
-                '',
-                [ServiceController::class, 'index']
-            )
-                ->name('index');
-            Route::post(
-                '',
-                [ServiceController::class, 'create']
-            )
-                ->name('create');
-            Route::patch(
-                '/positions',
-                [ServiceController::class, 'sort']
-            )
-                ->name('positions');
-            Route::get(
-                '/{id}',
-                [ServiceController::class, 'show']
-            )
-                ->whereNumber('id')
-                ->name('show');
-            Route::patch(
-                '/{id}',
-                [ServiceController::class, 'update']
-            )
-                ->whereNumber('id')
-                ->name('update');
         }
     );
 

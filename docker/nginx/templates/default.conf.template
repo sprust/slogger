@@ -39,6 +39,24 @@ server {
     # (see below) rather than once at startup.
     resolver 127.0.0.11 valid=10s ipv6=off;
 
+    # Go HTTP API (Strangler Fig): migrated admin-api endpoints are routed here while
+    # remaining endpoints fall through to SConcur/PHP below.
+    location ~ ^/admin-api/services(/|$) {
+        set $go_http go-http:${GO_HTTP_PORT};
+
+        proxy_pass http://$go_http;
+
+        proxy_http_version 1.1;
+
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
     location / {
         # The host goes through a variable on purpose. An `upstream` block — or a
         # literal name here — is resolved once when the config loads and cached for
