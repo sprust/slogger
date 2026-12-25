@@ -24,6 +24,10 @@ func (m *serviceBuilderMaker) make(
 		conditions = append(conditions, table.Services.ID.EQ(jetmysql.Int(int64(*params.Id))))
 	}
 
+	if params.ExceptId != nil {
+		conditions = append(conditions, table.Services.ID.NOT_EQ(jetmysql.Int(int64(*params.ExceptId))))
+	}
+
 	if params.Ids != nil {
 		if len(*params.Ids) == 0 {
 			conditions = append(conditions, jetmysql.Bool(false))

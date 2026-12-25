@@ -16,6 +16,7 @@ type ServiceSort struct {
 
 type FindServiceParams struct {
 	Id        *int
+	ExceptId  *int
 	Ids       *[]int
 	ApiToken  *string
 	UniqueKey *string

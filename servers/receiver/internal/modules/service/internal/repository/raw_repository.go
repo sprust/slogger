@@ -19,6 +19,7 @@ type RawServiceRepository interface {
 	FindOne(ctx context.Context, params *parameters.FindServiceParams) (*objects.RawService, error)
 	FindMany(ctx context.Context, params *parameters.FindServiceParams) ([]*objects.RawService, error)
 	Count(ctx context.Context, params *parameters.FindServiceParams) (int64, error)
+	MaxPosition(ctx context.Context) (int, error)
 }
 
 type MysqlRawServiceRepository struct {
@@ -95,6 +96,26 @@ func (r *MysqlRawServiceRepository) Count(ctx context.Context, params *parameter
 	}
 
 	return count, nil
+}
+
+func (r *MysqlRawServiceRepository) MaxPosition(ctx context.Context) (int, error) {
+	db, err := r.conn.DB(ctx)
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	query, args := jetmysql.SELECT(
+		jetmysql.COALESCE(jetmysql.MAX(table.Services.Position), jetmysql.Int(0)),
+	).FROM(table.Services).Sql()
+
+	var maxPosition int
+
+	if err := db.QueryRowContext(ctx, query, args...).Scan(&maxPosition); err != nil {
+		return 0, errs.Err(err)
+	}
+
+	return maxPosition, nil
 }
 
 func (r *MysqlRawServiceRepository) selectStatement(params *parameters.FindServiceParams) jetmysql.SelectStatement {

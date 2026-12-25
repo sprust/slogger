@@ -18,6 +18,16 @@ stats-build:
 stats-bin-start:
 	./bin/stats ${c}
 
+http-run:
+	go run ./cmd/http/main.go ${c}
+
+http-build:
+	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/http ./cmd/http/main.go \
+		&& chmod +x ./bin/http
+
+http-bin-start:
+	./bin/http ${c}
+
 jet-gen:
 	go run ./cmd/jetgen/main.go
 

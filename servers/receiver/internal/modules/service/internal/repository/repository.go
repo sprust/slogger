@@ -17,6 +17,8 @@ import (
 
 type ServiceRepository interface {
 	Create(ctx context.Context, params *parameters.CreateServiceParams) (int, error)
+	Update(ctx context.Context, params *parameters.UpdateServiceParams) error
+	UpdatePositions(ctx context.Context, ids []int) error
 	Exists(ctx context.Context, params *parameters.FindServiceParams) (bool, error)
 }
 
@@ -70,6 +72,62 @@ func (r *MysqlServiceRepository) Create(ctx context.Context, params *parameters.
 	}
 
 	return int(id), nil
+}
+
+func (r *MysqlServiceRepository) Update(ctx context.Context, params *parameters.UpdateServiceParams) error {
+	if params == nil {
+		return errs.Err(errors.New("update service params is nil"))
+	}
+
+	db, err := r.conn.DB(ctx)
+
+	if err != nil {
+		return errs.Err(err)
+	}
+
+	now := time.Now().UTC()
+
+	_, err = table.Services.
+		UPDATE(
+			table.Services.Name,
+			table.Services.UniqueKey,
+			table.Services.UpdatedAt,
+		).
+		SET(
+			jetmysql.String(params.Name()),
+			jetmysql.String(params.UniqueKey()),
+			jetmysql.TimestampT(now),
+		).
+		WHERE(table.Services.ID.EQ(jetmysql.Int(int64(params.Id())))).
+		ExecContext(ctx, db)
+
+	if err != nil {
+		return errs.Err(err)
+	}
+
+	return nil
+}
+
+func (r *MysqlServiceRepository) UpdatePositions(ctx context.Context, ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	return r.conn.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		for index, id := range ids {
+			_, err := table.Services.
+				UPDATE(table.Services.Position).
+				SET(jetmysql.Int(int64(index+1))).
+				WHERE(table.Services.ID.EQ(jetmysql.Int(int64(id)))).
+				ExecContext(ctx, tx)
+
+			if err != nil {
+				return errs.Err(err)
+			}
+		}
+
+		return nil
+	})
 }
 
 func (r *MysqlServiceRepository) Exists(ctx context.Context, params *parameters.FindServiceParams) (bool, error) {

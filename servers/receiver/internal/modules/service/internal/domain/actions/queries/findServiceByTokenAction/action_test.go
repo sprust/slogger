@@ -31,6 +31,10 @@ func (f *fakeRawServiceRepo) Count(context.Context, *parameters.FindServiceParam
 	return 0, nil
 }
 
+func (f *fakeRawServiceRepo) MaxPosition(context.Context) (int, error) {
+	return 0, nil
+}
+
 func TestHandleRejectsEmptyTokenWithoutQueryingRepository(t *testing.T) {
 	repo := &fakeRawServiceRepo{
 		fn: func(context.Context, *parameters.FindServiceParams) (*objects.RawService, error) {

@@ -16,13 +16,15 @@ type Deps struct {
 
 func Get() *Deps {
 	once.Do(func() {
-		conn := mysql.Get()
-
-		instance = &Deps{
-			ServiceRepository:    repository.NewMysqlServiceRepository(conn),
-			RawServiceRepository: repository.NewMysqlRawServiceRepository(conn),
-		}
+		instance = New(mysql.Get())
 	})
 
 	return instance
+}
+
+func New(conn *mysql.Connection) *Deps {
+	return &Deps{
+		ServiceRepository:    repository.NewMysqlServiceRepository(conn),
+		RawServiceRepository: repository.NewMysqlRawServiceRepository(conn),
+	}
 }
