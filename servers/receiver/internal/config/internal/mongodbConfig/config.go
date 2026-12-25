@@ -36,47 +36,17 @@ type mongodb struct {
 
 func Get() Config {
 	once.Do(func() {
-		collectionBuffer := os.Getenv("MONGODB_COLL_BUFFER")
-
-		if collectionBuffer == "" {
-			collectionBuffer = "buffer"
-		}
-
-		collectionInvalidBuffer := os.Getenv("MONGODB_COLL_INVALID_BUFFER")
-
-		if collectionInvalidBuffer == "" {
-			collectionInvalidBuffer = "invalidBuffer"
-		}
-
-		collectionPendingTraces := os.Getenv("MONGODB_COLL_PENDING_TRACES")
-
-		if collectionPendingTraces == "" {
-			collectionPendingTraces = "pendingTraces"
-		}
-
-		collectionTraceMetrics := os.Getenv("MONGODB_COLL_TRACE_METRICS")
-
-		if collectionTraceMetrics == "" {
-			collectionTraceMetrics = "traceMetrics"
-		}
-
-		collectionWatcherTimelines := os.Getenv("MONGODB_COLL_WATCHER_TIMELINES")
-
-		if collectionWatcherTimelines == "" {
-			collectionWatcherTimelines = "watcherTimelines"
-		}
-
 		instance = &mongodb{
 			host:                       os.Getenv("MONGODB_HOST"),
 			port:                       os.Getenv("MONGODB_PORT"),
 			username:                   os.Getenv("MONGODB_USERNAME"),
 			password:                   os.Getenv("MONGODB_PASSWORD"),
 			databaseTraces:             os.Getenv("MONGODB_DB_TRACES"),
-			collectionBuffer:           collectionBuffer,
-			collectionInvalidBuffer:    collectionInvalidBuffer,
-			collectionPendingTraces:    collectionPendingTraces,
-			collectionTraceMetrics:     collectionTraceMetrics,
-			collectionWatcherTimelines: collectionWatcherTimelines,
+			collectionBuffer:           "buffer",
+			collectionInvalidBuffer:    "invalidBuffer",
+			collectionPendingTraces:    "pendingTraces",
+			collectionTraceMetrics:     "traceMetrics",
+			collectionWatcherTimelines: "watcherTimelines",
 		}
 	})
 

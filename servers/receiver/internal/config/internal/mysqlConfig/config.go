@@ -2,6 +2,7 @@ package mysqlConfig
 
 import (
 	"os"
+	"strconv"
 	"sync"
 )
 
@@ -32,16 +33,10 @@ type mysql struct {
 
 func Get() Config {
 	once.Do(func() {
-		tableServices := os.Getenv("MYSQL_TABLE_SERVICES")
+		maxConnections, err := strconv.Atoi(os.Getenv("MYSQL_MAX_CONNECTIONS"))
 
-		if tableServices == "" {
-			tableServices = "services"
-		}
-
-		tableWatchers := os.Getenv("MYSQL_TABLE_WATCHERS")
-
-		if tableWatchers == "" {
-			tableWatchers = "watchers"
+		if err != nil || maxConnections <= 0 {
+			maxConnections = 70
 		}
 
 		instance = &mysql{
@@ -50,9 +45,9 @@ func Get() Config {
 			database:       os.Getenv("MYSQL_DATABASE"),
 			username:       os.Getenv("MYSQL_USERNAME"),
 			password:       os.Getenv("MYSQL_PASSWORD"),
-			maxConnections: 10,
-			tableServices:  tableServices,
-			tableWatchers:  tableWatchers,
+			maxConnections: maxConnections,
+			tableServices:  "services",
+			tableWatchers:  "watchers",
 		}
 	})
 

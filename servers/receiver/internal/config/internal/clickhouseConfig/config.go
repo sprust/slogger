@@ -26,18 +26,12 @@ type clickhouse struct {
 
 func Get() Config {
 	once.Do(func() {
-		tableTraces := os.Getenv("CLICKHOUSE_TABLE_TRACES")
-
-		if tableTraces == "" {
-			tableTraces = "traces"
-		}
-
 		instance = &clickhouse{
 			url:         os.Getenv("CLICKHOUSE_URL"),
 			database:    os.Getenv("CLICKHOUSE_DATABASE"),
 			username:    os.Getenv("CLICKHOUSE_USERNAME"),
 			password:    os.Getenv("CLICKHOUSE_PASSWORD"),
-			tableTraces: tableTraces,
+			tableTraces: "traces",
 		}
 	})
 
