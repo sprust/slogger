@@ -24,6 +24,9 @@ jet-gen:
 test:
 	go test ./... ${c}
 
+test-integration:
+	go test -tags=integration ./... ${c}
+
 vet:
 	go vet ./...
 

@@ -20,19 +20,29 @@
    колонок таблицы в порядке миграции, без `DeletedAt` и без вычисляемых/связанных
    полей. Сюда же кладутся будущие `Detail<Entity>` DTO. (Публичные DTO,
    отдаваемые наружу через фасад `init.go`, живут вне `internal/`, как `entities/`.)
+   **Закон полноты, иммутабельности и единообразия указателей:** все сущности
+   (`objects.*`) и полные параметры (`Create*Params`, `Update*Params`) имеют
+   **только приватные поля**, создаются через конструктор `New<Type>(...) *<Type>`
+   со всеми обязательными полями, возвращают указатель и предоставляют **только
+   публичные геттеры с pointer receiver `(x *<Type>)` без сеттеров** — частичное
+   заполнение запрещено на уровне компилятора. Все сущности и параметры
+   (включая `*Find*Params` и `*PartialUpdate*Params`) передаются и возвращаются
+   **по указателю** (`*objects.Raw*`, `[]*objects.Raw*`, `*parameters.*Params`).
 2. `parameters/find_<entity>_params.go` (пакет `parameters`) — `<Entity>SortField`,
    `<Entity>Sort`, `Find<Entity>Params`:
+   - исключения из закона приватных полей — **только** поисковые `Find*Params`
+     и частичные `PartialUpdate*Params`;
    - скалярные и списочные фильтры — указатели (`*int`, `*string`, `*bool`, `*[]int`),
      где `nil` означает «фильтр не задан», а указатель на пустой или `nil`-слайс
      (`*[]int` с `len(*ids) == 0`) — явно заданный пустой список (`WHERE FALSE`);
    - `Sort []<Entity>Sort`, `Limit *int64`, `Offset *int64`.
-   - для мутаций — `Create<Entity>Params`, `Update<Entity>Params` или
-     `PartialUpdate<Entity>Params` (с `mysql.Optional[T]` для различения
-     «не передано» и явного `nil`).
+   - для мутаций — `Create<Entity>Params` / `Update<Entity>Params` (приватные поля +
+     `New...` + геттеры) или `PartialUpdate<Entity>Params` (с `mysql.Optional[T]`
+     для различения «не передано» и явного `nil`).
 3. `repository/` (или `repository/<entity>_repository/`, если в модуле несколько
    репозиториев):
    - `builder_maker.go` — **приватный** `<entity>BuilderMaker` с одним приватным
-     методом `make(stmt jetmysql.SelectStatement, params parameters.Find<Entity>Params) jetmysql.SelectStatement`:
+     методом `make(stmt jetmysql.SelectStatement, params *parameters.Find<Entity>Params) jetmysql.SelectStatement`:
      - собирает `WHERE` через `mysql.And(...)`, `ORDER BY` через `mysql.OrderByColumn(...)`,
        `LIMIT` и `OFFSET`;
      - для `*[]T` с `len(*v) == 0` добавляет `jetmysql.Bool(false)`, чтобы не
@@ -42,19 +52,22 @@
        если не передан `WithDeleted: true`.
    - `raw_repository.go` — read-side (`Raw<Entity>Repository` / `MysqlRaw<Entity>Repository`):
      - принимает `*mysql.Connection`, внутри создаёт `&<entity>BuilderMaker{}`;
-     - методы: `FindOne`, `FindMany`, `Count` (возвращают `objects.Raw<Entity>`);
-     - `Count` обнуляет `Sort`/`Limit`/`Offset` на локальной копии `params`
+     - методы: `FindOne`, `FindMany`, `Count` (принимают `*parameters.Find<Entity>Params`,
+       возвращают `*objects.Raw<Entity>` / `[]*objects.Raw<Entity>`);
+     - `Count` делает поверхностную копию `params` и обнуляет на ней `Sort`/`Limit`/`Offset`
        перед вызовом `builderMaker.make(...)`;
      - `FindOne` возвращает `(nil, nil)` при `qrm.ErrNoRows` (ошибку NotFound
        формирует `Domain`);
-     - маппинг `modelToRaw(model.<Table>) objects.Raw<Entity>` приватный; типы
+     - маппинг `modelToRaw(model.<Table>) *objects.Raw<Entity>` приватный; типы
        `gen/model` не выходят за пределы пакета репозитория.
    - `repository.go` — write-side (`<Entity>Repository` / `Mysql<Entity>Repository`):
      - принимает `*mysql.Connection`, внутри создаёт `&<entity>BuilderMaker{}`;
      - всегда содержит `Exists(ctx, params) (bool, error)` через `builderMaker.make(...)`
        (с обнулением `Sort`/`Limit`/`Offset` на копии `params` и `.LIMIT(1)`);
      - мутации (`Create`, `Update`, точечные `Update*`, `Delete`) возвращают
-       только примитив/ID/bool/error, не DTO сущности;
+       только примитив/ID/bool/error, не DTO сущности (`Create` возвращает `int` ID);
+       способ удаления (физическое или `deleted_at`) — деталь реализации внутри `Delete`,
+       в имени метода (`SoftDelete`) не отражается;
      - транзакции выполняются внутри репозитория через `conn.WithTx(ctx, ...)`.
    - `detail_repository.go` *(ситуативно)* — создаётся только когда реально нужно
      представление с `JOIN` и денормализованным DTO из `objects`, переиспользует

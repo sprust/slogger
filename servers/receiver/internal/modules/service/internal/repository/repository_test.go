@@ -19,7 +19,7 @@ func TestRawServiceRepositorySelectStatementFiltersAndSort(t *testing.T) {
 	limit := int64(20)
 	offset := int64(5)
 
-	query, args := repo.selectStatement(parameters.FindServiceParams{
+	query, args := repo.selectStatement(&parameters.FindServiceParams{
 		Ids:       &ids,
 		ApiToken:  &token,
 		UniqueKey: &uniqueKey,
@@ -63,7 +63,7 @@ func TestRawServiceRepositorySelectStatementFiltersAndSort(t *testing.T) {
 func TestServiceBuilderMakerEmptyParamsHasNoWhereOrOrderBy(t *testing.T) {
 	repo := NewMysqlRawServiceRepository(nil)
 
-	query, args := repo.selectStatement(parameters.FindServiceParams{}).Sql()
+	query, args := repo.selectStatement(&parameters.FindServiceParams{}).Sql()
 
 	if strings.Contains(query, "WHERE") || strings.Contains(query, "ORDER BY") {
 		t.Fatalf("expected no WHERE or ORDER BY for empty params, got:\n%s", query)
@@ -81,7 +81,7 @@ func TestServiceBuilderMakerEmptyOrNilSlicePointerProducesFalseCondition(t *test
 	emptySlice := []int{}
 
 	for _, ids := range []*[]int{&nilSlice, &emptySlice} {
-		query, args := repo.selectStatement(parameters.FindServiceParams{Ids: ids}).Sql()
+		query, args := repo.selectStatement(&parameters.FindServiceParams{Ids: ids}).Sql()
 
 		if !strings.Contains(query, "WHERE ?") || len(args) != 1 || args[0] != false {
 			t.Fatalf("expected false predicate for empty Ids pointer, got sql=%q args=%#v", query, args)
@@ -95,7 +95,7 @@ func TestServiceRepositoryExistsAndCountStatementsIgnoreSort(t *testing.T) {
 
 	token := "tok"
 	limit := int64(50)
-	params := parameters.FindServiceParams{
+	params := &parameters.FindServiceParams{
 		ApiToken: &token,
 		Sort: []parameters.ServiceSort{
 			{Field: parameters.ServiceSortFieldId, Direction: mysql.SortDesc},
@@ -138,7 +138,7 @@ func TestRawServiceModelToRaw(t *testing.T) {
 		UpdatedAt: &now,
 	})
 
-	if got.Id != 42 || got.Name != "Billing" || got.UniqueKey != "billing" || got.ApiToken != "tok" || got.Position != 3 {
+	if got.Id() != 42 || got.Name() != "Billing" || got.UniqueKey() != "billing" || got.ApiToken() != "tok" || got.Position() != 3 {
 		t.Fatalf("unexpected mapped RawService: %+v", got)
 	}
 }

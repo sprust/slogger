@@ -4,17 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	jetmysql "github.com/go-jet/jet/v2/mysql"
 
 	"slogger/internal/modules/service/internal/parameters"
 	"slogger/internal/platform/mysql"
+	"slogger/internal/platform/mysql/gen/model"
 	"slogger/internal/platform/mysql/gen/table"
 	"slogger/pkg/foundation/errs"
 )
 
 type ServiceRepository interface {
-	Exists(ctx context.Context, params parameters.FindServiceParams) (bool, error)
+	Create(ctx context.Context, params *parameters.CreateServiceParams) (int, error)
+	Exists(ctx context.Context, params *parameters.FindServiceParams) (bool, error)
 }
 
 type MysqlServiceRepository struct {
@@ -29,7 +32,47 @@ func NewMysqlServiceRepository(conn *mysql.Connection) *MysqlServiceRepository {
 	}
 }
 
-func (r *MysqlServiceRepository) Exists(ctx context.Context, params parameters.FindServiceParams) (bool, error) {
+func (r *MysqlServiceRepository) Create(ctx context.Context, params *parameters.CreateServiceParams) (int, error) {
+	if params == nil {
+		return 0, errs.Err(errors.New("create service params is nil"))
+	}
+
+	db, err := r.conn.DB(ctx)
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	now := time.Now().UTC()
+
+	row := model.Services{
+		Name:      params.Name(),
+		UniqueKey: params.UniqueKey(),
+		APIToken:  params.ApiToken(),
+		Position:  uint32(params.Position()),
+		CreatedAt: &now,
+		UpdatedAt: &now,
+	}
+
+	result, err := table.Services.
+		INSERT(table.Services.MutableColumns).
+		MODEL(row).
+		ExecContext(ctx, db)
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	id, err := result.LastInsertId()
+
+	if err != nil {
+		return 0, errs.Err(err)
+	}
+
+	return int(id), nil
+}
+
+func (r *MysqlServiceRepository) Exists(ctx context.Context, params *parameters.FindServiceParams) (bool, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -53,13 +96,18 @@ func (r *MysqlServiceRepository) Exists(ctx context.Context, params parameters.F
 	return true, nil
 }
 
-func (r *MysqlServiceRepository) existsStatement(params parameters.FindServiceParams) jetmysql.SelectStatement {
-	params.Sort = nil
-	params.Limit = nil
-	params.Offset = nil
+func (r *MysqlServiceRepository) existsStatement(params *parameters.FindServiceParams) jetmysql.SelectStatement {
+	filterParams := parameters.FindServiceParams{}
+	if params != nil {
+		filterParams = *params
+	}
+
+	filterParams.Sort = nil
+	filterParams.Limit = nil
+	filterParams.Offset = nil
 
 	return r.builderMaker.make(
 		jetmysql.SELECT(jetmysql.Int(1)).FROM(table.Services),
-		params,
+		&filterParams,
 	).LIMIT(1)
 }

@@ -49,7 +49,7 @@ func (a *Action) Handle(ctx context.Context, token string) (int, errors.Error) {
 		return serviceId, nil
 	}
 
-	service, err := a.rawServiceRepository.FindOne(ctx, parameters.FindServiceParams{
+	service, err := a.rawServiceRepository.FindOne(ctx, &parameters.FindServiceParams{
 		ApiToken: &token,
 	})
 
@@ -61,7 +61,7 @@ func (a *Action) Handle(ctx context.Context, token string) (int, errors.Error) {
 		return 0, errors.NotFoundByToken(token)
 	}
 
-	a.cache.Set(token, service.Id)
+	a.cache.Set(token, service.Id())
 
-	return service.Id, nil
+	return service.Id(), nil
 }

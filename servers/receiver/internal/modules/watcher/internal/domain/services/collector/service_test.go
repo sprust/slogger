@@ -819,19 +819,19 @@ func TestFlushRespectsTighterCallerDeadline(t *testing.T) {
 }
 
 type fakeRawWatcherRepo struct {
-	rows []objects.RawWatcher
+	rows []*objects.RawWatcher
 	err  error
 }
 
-func (f *fakeRawWatcherRepo) FindOne(context.Context, parameters.FindWatcherParams) (*objects.RawWatcher, error) {
+func (f *fakeRawWatcherRepo) FindOne(context.Context, *parameters.FindWatcherParams) (*objects.RawWatcher, error) {
 	return nil, nil
 }
 
-func (f *fakeRawWatcherRepo) FindMany(context.Context, parameters.FindWatcherParams) ([]objects.RawWatcher, error) {
+func (f *fakeRawWatcherRepo) FindMany(context.Context, *parameters.FindWatcherParams) ([]*objects.RawWatcher, error) {
 	return f.rows, f.err
 }
 
-func (f *fakeRawWatcherRepo) Count(context.Context, parameters.FindWatcherParams) (int64, error) {
+func (f *fakeRawWatcherRepo) Count(context.Context, *parameters.FindWatcherParams) (int64, error) {
 	return 0, nil
 }
 
@@ -840,9 +840,9 @@ func TestReloadSkipsBrokenJsonAndFailsWhenAllRowsAreUnreadable(t *testing.T) {
 	good := `{"v":2,"types":["http"]}`
 
 	service := New(&fakeRawWatcherRepo{
-		rows: []objects.RawWatcher{
-			{Id: 1, TraceMatch: &bad},
-			{Id: 2, TraceMatch: &good},
+		rows: []*objects.RawWatcher{
+			objects.NewRawWatcher(1, "bad", "many_traces", true, &bad, "{}", 60, nil, true, false, false, nil, nil, nil, nil, nil),
+			objects.NewRawWatcher(2, "good", "many_traces", true, &good, "{}", 60, nil, true, false, false, nil, nil, nil, nil, nil),
 		},
 	}, nil)
 
@@ -855,8 +855,8 @@ func TestReloadSkipsBrokenJsonAndFailsWhenAllRowsAreUnreadable(t *testing.T) {
 	}
 
 	allBroken := New(&fakeRawWatcherRepo{
-		rows: []objects.RawWatcher{
-			{Id: 1, TraceMatch: &bad},
+		rows: []*objects.RawWatcher{
+			objects.NewRawWatcher(1, "bad", "many_traces", true, &bad, "{}", 60, nil, true, false, false, nil, nil, nil, nil, nil),
 		},
 	}, nil)
 

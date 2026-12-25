@@ -10,7 +10,7 @@ Centralized source of instructions for AI assistants (Claude Code and others) wo
 
 Read [rules.md](rules.md) and [code-style.md](code-style.md) before editing code,
 including the rules for vertical arrays and named arguments. Read relevant
-[tests](skills/tests.md), [repositories](skills/repositories.md),
+[tests](skills/tests.md), [go-tests](skills/go-tests.md), [repositories](skills/repositories.md),
 [go-repositories](skills/go-repositories.md), [admin](skills/admin.md) and
 [documentation](skills/documentation.md) guides before work in those areas.
 [Architecture notes](architecture-notes.md) record implementation decisions and audit limitations.
@@ -132,7 +132,8 @@ Domain events are emitted for flows that trigger queues or framework side effect
 - Trace payloads, raw JSON data and grouped traces also belong to `trace/entities`. `buffer/entities.Batch` keeps trace data separately from string buffer record ids; `Trace.Save` receives only trace data. Repository input/output uses Go values, not database-driver types. ObjectID conversion, BSON documents and date conversion stay inside repositories; connections remain in platform. The buffer repository quarantines malformed documents during batch reads, logging quarantine failures while still returning valid traces. BSON helpers are private to that repository; shared JSON and date helpers have no database dependencies.
 - `servers/receiver/internal/config` — receiver socket port, transporter batch size and shared connection settings loaded from environment on first access, plus hardcoded MongoDB/ClickHouse storage names (MySQL tables live in Jet's `internal/platform/mysql/gen/table`). Load `.env` before resolving modules or connections. `TRANSPORTER_BATCH_SIZE` defaults to 5000 and `MYSQL_MAX_CONNECTIONS` defaults to 70 when empty or invalid.
 - `servers/receiver/internal/platform/{mysql,mongodb,clickhouse}` — database connections, generated Go Jet MySQL tables/models (`internal/platform/mysql/gen`), and ClickHouse HTTP transport. Service lookups and watchers share the MySQL connection (`*sql.DB` with schema-less Jet tables); MongoDB repositories share the traces database connection. Client creation and connection lifecycle belong to platform; repositories receive connections and storage names through constructors. Retries do not classify database errors by type or code. Module errors expose `GetInternalError()` without `Unwrap()`.
-- `servers/receiver/makefile` — local build/run, Jet generation (`jet-gen`), format (`fmt`), and verification (`vet`, `test`, `check`) commands for the Go service and stats binary.
+- `servers/receiver/makefile` — local build/run, Jet generation (`jet-gen`), format (`fmt`), and verification (`vet`, `test`, `test-integration`, `check`) commands for the Go service and stats binary.
+- `servers/receiver/.env.testing` and `servers/receiver/internal/testkit` — isolated Go test environment and guard targeting the `testing` Docker Compose services (`make test-prepare`), plus module-local `internal/testfactory` factories (see [skills/go-tests.md](skills/go-tests.md)).
 - `servers/receiver/go.mod` and `servers/receiver/go.sum` — isolated Go module definition and dependencies.
 - `servers/receiver/storage` — receiver-local persistent files such as logs and generated stats.
 

@@ -12,8 +12,12 @@ type watcherBuilderMaker struct{}
 
 func (m *watcherBuilderMaker) make(
 	stmt jetmysql.SelectStatement,
-	params parameters.FindWatcherParams,
+	params *parameters.FindWatcherParams,
 ) jetmysql.SelectStatement {
+	if params == nil {
+		params = &parameters.FindWatcherParams{}
+	}
+
 	var conditions []jetmysql.BoolExpression
 
 	if !params.WithDeleted {

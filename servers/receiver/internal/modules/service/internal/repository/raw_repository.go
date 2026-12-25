@@ -16,9 +16,9 @@ import (
 )
 
 type RawServiceRepository interface {
-	FindOne(ctx context.Context, params parameters.FindServiceParams) (*objects.RawService, error)
-	FindMany(ctx context.Context, params parameters.FindServiceParams) ([]objects.RawService, error)
-	Count(ctx context.Context, params parameters.FindServiceParams) (int64, error)
+	FindOne(ctx context.Context, params *parameters.FindServiceParams) (*objects.RawService, error)
+	FindMany(ctx context.Context, params *parameters.FindServiceParams) ([]*objects.RawService, error)
+	Count(ctx context.Context, params *parameters.FindServiceParams) (int64, error)
 }
 
 type MysqlRawServiceRepository struct {
@@ -33,7 +33,7 @@ func NewMysqlRawServiceRepository(conn *mysql.Connection) *MysqlRawServiceReposi
 	}
 }
 
-func (r *MysqlRawServiceRepository) FindOne(ctx context.Context, params parameters.FindServiceParams) (*objects.RawService, error) {
+func (r *MysqlRawServiceRepository) FindOne(ctx context.Context, params *parameters.FindServiceParams) (*objects.RawService, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -52,12 +52,10 @@ func (r *MysqlRawServiceRepository) FindOne(ctx context.Context, params paramete
 		return nil, errs.Err(err)
 	}
 
-	raw := r.modelToRaw(row)
-
-	return &raw, nil
+	return r.modelToRaw(row), nil
 }
 
-func (r *MysqlRawServiceRepository) FindMany(ctx context.Context, params parameters.FindServiceParams) ([]objects.RawService, error) {
+func (r *MysqlRawServiceRepository) FindMany(ctx context.Context, params *parameters.FindServiceParams) ([]*objects.RawService, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -72,7 +70,7 @@ func (r *MysqlRawServiceRepository) FindMany(ctx context.Context, params paramet
 		return nil, errs.Err(err)
 	}
 
-	result := make([]objects.RawService, 0, len(rows))
+	result := make([]*objects.RawService, 0, len(rows))
 
 	for _, row := range rows {
 		result = append(result, r.modelToRaw(row))
@@ -81,7 +79,7 @@ func (r *MysqlRawServiceRepository) FindMany(ctx context.Context, params paramet
 	return result, nil
 }
 
-func (r *MysqlRawServiceRepository) Count(ctx context.Context, params parameters.FindServiceParams) (int64, error) {
+func (r *MysqlRawServiceRepository) Count(ctx context.Context, params *parameters.FindServiceParams) (int64, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -99,32 +97,37 @@ func (r *MysqlRawServiceRepository) Count(ctx context.Context, params parameters
 	return count, nil
 }
 
-func (r *MysqlRawServiceRepository) selectStatement(params parameters.FindServiceParams) jetmysql.SelectStatement {
+func (r *MysqlRawServiceRepository) selectStatement(params *parameters.FindServiceParams) jetmysql.SelectStatement {
 	return r.builderMaker.make(
 		jetmysql.SELECT(table.Services.AllColumns).FROM(table.Services),
 		params,
 	)
 }
 
-func (r *MysqlRawServiceRepository) countStatement(params parameters.FindServiceParams) jetmysql.SelectStatement {
-	params.Sort = nil
-	params.Limit = nil
-	params.Offset = nil
+func (r *MysqlRawServiceRepository) countStatement(params *parameters.FindServiceParams) jetmysql.SelectStatement {
+	filterParams := parameters.FindServiceParams{}
+	if params != nil {
+		filterParams = *params
+	}
+
+	filterParams.Sort = nil
+	filterParams.Limit = nil
+	filterParams.Offset = nil
 
 	return r.builderMaker.make(
 		jetmysql.SELECT(jetmysql.COUNT(jetmysql.STAR)).FROM(table.Services),
-		params,
+		&filterParams,
 	)
 }
 
-func (r *MysqlRawServiceRepository) modelToRaw(row model.Services) objects.RawService {
-	return objects.RawService{
-		Id:        int(row.ID),
-		Name:      row.Name,
-		UniqueKey: row.UniqueKey,
-		ApiToken:  row.APIToken,
-		Position:  int(row.Position),
-		CreatedAt: row.CreatedAt,
-		UpdatedAt: row.UpdatedAt,
-	}
+func (r *MysqlRawServiceRepository) modelToRaw(row model.Services) *objects.RawService {
+	return objects.NewRawService(
+		int(row.ID),
+		row.Name,
+		row.UniqueKey,
+		row.APIToken,
+		int(row.Position),
+		row.CreatedAt,
+		row.UpdatedAt,
+	)
 }

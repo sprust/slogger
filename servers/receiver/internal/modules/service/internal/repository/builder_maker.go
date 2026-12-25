@@ -12,8 +12,12 @@ type serviceBuilderMaker struct{}
 
 func (m *serviceBuilderMaker) make(
 	stmt jetmysql.SelectStatement,
-	params parameters.FindServiceParams,
+	params *parameters.FindServiceParams,
 ) jetmysql.SelectStatement {
+	if params == nil {
+		return stmt
+	}
+
 	var conditions []jetmysql.BoolExpression
 
 	if params.Id != nil {

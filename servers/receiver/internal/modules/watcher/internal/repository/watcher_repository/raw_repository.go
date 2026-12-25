@@ -16,9 +16,9 @@ import (
 )
 
 type RawWatcherRepository interface {
-	FindOne(ctx context.Context, params parameters.FindWatcherParams) (*objects.RawWatcher, error)
-	FindMany(ctx context.Context, params parameters.FindWatcherParams) ([]objects.RawWatcher, error)
-	Count(ctx context.Context, params parameters.FindWatcherParams) (int64, error)
+	FindOne(ctx context.Context, params *parameters.FindWatcherParams) (*objects.RawWatcher, error)
+	FindMany(ctx context.Context, params *parameters.FindWatcherParams) ([]*objects.RawWatcher, error)
+	Count(ctx context.Context, params *parameters.FindWatcherParams) (int64, error)
 }
 
 type MysqlRawWatcherRepository struct {
@@ -33,7 +33,7 @@ func NewMysqlRawWatcherRepository(conn *mysql.Connection) *MysqlRawWatcherReposi
 	}
 }
 
-func (r *MysqlRawWatcherRepository) FindOne(ctx context.Context, params parameters.FindWatcherParams) (*objects.RawWatcher, error) {
+func (r *MysqlRawWatcherRepository) FindOne(ctx context.Context, params *parameters.FindWatcherParams) (*objects.RawWatcher, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -52,12 +52,10 @@ func (r *MysqlRawWatcherRepository) FindOne(ctx context.Context, params paramete
 		return nil, errs.Err(err)
 	}
 
-	raw := r.modelToRaw(row)
-
-	return &raw, nil
+	return r.modelToRaw(row), nil
 }
 
-func (r *MysqlRawWatcherRepository) FindMany(ctx context.Context, params parameters.FindWatcherParams) ([]objects.RawWatcher, error) {
+func (r *MysqlRawWatcherRepository) FindMany(ctx context.Context, params *parameters.FindWatcherParams) ([]*objects.RawWatcher, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -72,7 +70,7 @@ func (r *MysqlRawWatcherRepository) FindMany(ctx context.Context, params paramet
 		return nil, errs.Err(err)
 	}
 
-	result := make([]objects.RawWatcher, 0, len(rows))
+	result := make([]*objects.RawWatcher, 0, len(rows))
 
 	for _, row := range rows {
 		result = append(result, r.modelToRaw(row))
@@ -81,7 +79,7 @@ func (r *MysqlRawWatcherRepository) FindMany(ctx context.Context, params paramet
 	return result, nil
 }
 
-func (r *MysqlRawWatcherRepository) Count(ctx context.Context, params parameters.FindWatcherParams) (int64, error) {
+func (r *MysqlRawWatcherRepository) Count(ctx context.Context, params *parameters.FindWatcherParams) (int64, error) {
 	db, err := r.conn.DB(ctx)
 
 	if err != nil {
@@ -99,25 +97,30 @@ func (r *MysqlRawWatcherRepository) Count(ctx context.Context, params parameters
 	return count, nil
 }
 
-func (r *MysqlRawWatcherRepository) selectStatement(params parameters.FindWatcherParams) jetmysql.SelectStatement {
+func (r *MysqlRawWatcherRepository) selectStatement(params *parameters.FindWatcherParams) jetmysql.SelectStatement {
 	return r.builderMaker.make(
 		jetmysql.SELECT(table.Watchers.AllColumns).FROM(table.Watchers),
 		params,
 	)
 }
 
-func (r *MysqlRawWatcherRepository) countStatement(params parameters.FindWatcherParams) jetmysql.SelectStatement {
-	params.Sort = nil
-	params.Limit = nil
-	params.Offset = nil
+func (r *MysqlRawWatcherRepository) countStatement(params *parameters.FindWatcherParams) jetmysql.SelectStatement {
+	filterParams := parameters.FindWatcherParams{}
+	if params != nil {
+		filterParams = *params
+	}
+
+	filterParams.Sort = nil
+	filterParams.Limit = nil
+	filterParams.Offset = nil
 
 	return r.builderMaker.make(
 		jetmysql.SELECT(jetmysql.COUNT(jetmysql.STAR)).FROM(table.Watchers),
-		params,
+		&filterParams,
 	)
 }
 
-func (r *MysqlRawWatcherRepository) modelToRaw(row model.Watchers) objects.RawWatcher {
+func (r *MysqlRawWatcherRepository) modelToRaw(row model.Watchers) *objects.RawWatcher {
 	var notificationChannelId *int
 
 	if row.NotificationChannelID != nil {
@@ -125,22 +128,22 @@ func (r *MysqlRawWatcherRepository) modelToRaw(row model.Watchers) objects.RawWa
 		notificationChannelId = &id
 	}
 
-	return objects.RawWatcher{
-		Id:                    int(row.ID),
-		Name:                  row.Name,
-		Type:                  row.Type,
-		Enabled:               row.Enabled,
-		TraceMatch:            row.TraceMatch,
-		Settings:              row.Settings,
-		CooldownSeconds:       int(row.CooldownSeconds),
-		NotificationChannelId: notificationChannelId,
-		NotifyOnOpened:        row.NotifyOnOpened,
-		NotifyOnEvent:         row.NotifyOnEvent,
-		NotifyOnClosed:        row.NotifyOnClosed,
-		CollectSince:          row.CollectSince,
-		LastCheckedAt:         row.LastCheckedAt,
-		LastTriggeredAt:       row.LastTriggeredAt,
-		CreatedAt:             row.CreatedAt,
-		UpdatedAt:             row.UpdatedAt,
-	}
+	return objects.NewRawWatcher(
+		int(row.ID),
+		row.Name,
+		row.Type,
+		row.Enabled,
+		row.TraceMatch,
+		row.Settings,
+		int(row.CooldownSeconds),
+		notificationChannelId,
+		row.NotifyOnOpened,
+		row.NotifyOnEvent,
+		row.NotifyOnClosed,
+		row.CollectSince,
+		row.LastCheckedAt,
+		row.LastTriggeredAt,
+		row.CreatedAt,
+		row.UpdatedAt,
+	)
 }

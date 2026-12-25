@@ -16,7 +16,7 @@ func TestRawWatcherRepositorySelectStatementDefaultsToNotDeleted(t *testing.T) {
 	enabled := true
 	hasTraceMatch := true
 
-	query, args := repo.selectStatement(parameters.FindWatcherParams{
+	query, args := repo.selectStatement(&parameters.FindWatcherParams{
 		Enabled:       &enabled,
 		HasTraceMatch: &hasTraceMatch,
 	}).Sql()
@@ -52,7 +52,7 @@ func TestWatcherBuilderMakerWithDeletedAndSort(t *testing.T) {
 	hasTraceMatch := false
 	limit := int64(10)
 
-	query, args := repo.selectStatement(parameters.FindWatcherParams{
+	query, args := repo.selectStatement(&parameters.FindWatcherParams{
 		Ids:           &ids,
 		HasTraceMatch: &hasTraceMatch,
 		WithDeleted:   true,
@@ -89,7 +89,7 @@ func TestWatcherBuilderMakerEmptyOrNilSlicePointerProducesFalseCondition(t *test
 	emptySlice := []int{}
 
 	for _, ids := range []*[]int{&nilSlice, &emptySlice} {
-		query, args := repo.selectStatement(parameters.FindWatcherParams{Ids: ids, WithDeleted: true}).Sql()
+		query, args := repo.selectStatement(&parameters.FindWatcherParams{Ids: ids, WithDeleted: true}).Sql()
 
 		if !strings.Contains(query, "WHERE ?") || len(args) != 1 || args[0] != false {
 			t.Fatalf("expected false predicate for empty Ids pointer, got sql=%q args=%#v", query, args)
@@ -103,7 +103,7 @@ func TestWatcherRepositoryExistsAndCountStatementsIgnoreSort(t *testing.T) {
 
 	enabled := true
 	limit := int64(50)
-	params := parameters.FindWatcherParams{
+	params := &parameters.FindWatcherParams{
 		Enabled: &enabled,
 		Sort: []parameters.WatcherSort{
 			{Field: parameters.WatcherSortFieldId, Direction: mysql.SortAsc},
@@ -155,11 +155,11 @@ func TestRawWatcherModelToRaw(t *testing.T) {
 		DeletedAt:             &now,
 	})
 
-	if got.Id != 7 || got.Name != "Errors" || !got.Enabled || got.TraceMatch == nil || *got.TraceMatch != match {
+	if got.Id() != 7 || got.Name() != "Errors" || !got.Enabled() || got.TraceMatch() == nil || *got.TraceMatch() != match {
 		t.Fatalf("unexpected mapped RawWatcher: %+v", got)
 	}
 
-	if got.NotificationChannelId == nil || *got.NotificationChannelId != 11 {
-		t.Fatalf("expected NotificationChannelId=11, got %v", got.NotificationChannelId)
+	if got.NotificationChannelId() == nil || *got.NotificationChannelId() != 11 {
+		t.Fatalf("expected NotificationChannelId=11, got %v", got.NotificationChannelId())
 	}
 }

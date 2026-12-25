@@ -230,7 +230,7 @@ func (s *Service) Reload(ctx context.Context) error {
 	enabled := true
 	hasTraceMatch := true
 
-	rows, err := s.rawWatchers.FindMany(ctx, parameters.FindWatcherParams{
+	rows, err := s.rawWatchers.FindMany(ctx, &parameters.FindWatcherParams{
 		Enabled:       &enabled,
 		HasTraceMatch: &hasTraceMatch,
 	})
@@ -242,19 +242,19 @@ func (s *Service) Reload(ctx context.Context) error {
 	watchers := make([]compiledWatcher, 0, len(rows))
 
 	for _, item := range rows {
-		if item.TraceMatch == nil {
+		if item.TraceMatch() == nil {
 			continue
 		}
 
 		var match Match
 
-		if err := json.Unmarshal([]byte(*item.TraceMatch), &match); err != nil {
-			slog.Error(errs.Err(err).Error(), "watcher", item.Id)
+		if err := json.Unmarshal([]byte(*item.TraceMatch()), &match); err != nil {
+			slog.Error(errs.Err(err).Error(), "watcher", item.Id())
 
 			continue
 		}
 
-		watchers = append(watchers, compiledWatcher{id: item.Id, match: match})
+		watchers = append(watchers, compiledWatcher{id: item.Id(), match: match})
 	}
 
 	// Rows came back and not one of them could be read: the shape of `trace_match`
