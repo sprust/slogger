@@ -20,10 +20,6 @@ func (m *watcherBuilderMaker) make(
 
 	var conditions []jetmysql.BoolExpression
 
-	if !params.WithDeleted {
-		conditions = append(conditions, table.Watchers.DeletedAt.IS_NULL())
-	}
-
 	if params.Id != nil {
 		conditions = append(conditions, table.Watchers.ID.EQ(jetmysql.Int(int64(*params.Id))))
 	}
@@ -54,32 +50,20 @@ func (m *watcherBuilderMaker) make(
 		}
 	}
 
-	if where := mysql.And(conditions...); where != nil {
-		stmt = stmt.WHERE(where)
-	}
+	var orderBy []jetmysql.OrderByClause
 
-	if len(params.Sort) > 0 {
-		clauses := make([]jetmysql.OrderByClause, 0, len(params.Sort))
-
-		for _, item := range params.Sort {
-			switch item.Field {
-			case parameters.WatcherSortFieldId:
-				clauses = append(clauses, mysql.OrderByColumn(table.Watchers.ID, item.Direction))
-			}
-		}
-
-		if len(clauses) > 0 {
-			stmt = stmt.ORDER_BY(clauses...)
+	for _, item := range params.Sort {
+		switch item.Field {
+		case parameters.WatcherSortFieldId:
+			orderBy = append(orderBy, mysql.OrderByColumn(table.Watchers.ID, item.Direction))
 		}
 	}
 
-	if params.Limit != nil {
-		stmt = stmt.LIMIT(*params.Limit)
-	}
-
-	if params.Offset != nil {
-		stmt = stmt.OFFSET(*params.Offset)
-	}
-
-	return stmt
+	return mysql.ApplyQuery(stmt, table.Watchers, mysql.Query{
+		Conditions:  conditions,
+		OrderBy:     orderBy,
+		Limit:       params.Limit,
+		Offset:      params.Offset,
+		WithDeleted: false,
+	})
 }

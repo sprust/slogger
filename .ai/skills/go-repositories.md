@@ -35,7 +35,8 @@
    - скалярные и списочные фильтры — указатели (`*int`, `*string`, `*bool`, `*[]int`),
      где `nil` означает «фильтр не задан», а указатель на пустой или `nil`-слайс
      (`*[]int` с `len(*ids) == 0`) — явно заданный пустой список (`WHERE FALSE`);
-   - `Sort []<Entity>Sort`, `Limit *int64`, `Offset *int64`.
+   - `Sort []<Entity>Sort`, `Limit *int64`, `Offset *int64`;
+   - `WithDeleted` **запрещён** в `Find*Params` (не выносить наружу в параметры DTO).
    - для мутаций — `Create<Entity>Params` / `Update<Entity>Params` (приватные поля +
      `New...` + геттеры) или `PartialUpdate<Entity>Params` (с `mysql.Optional[T]`
      для различения «не передано» и явного `nil`).
@@ -43,13 +44,18 @@
    репозиториев):
    - `builder_maker.go` — **приватный** `<entity>BuilderMaker` с одним приватным
      методом `make(stmt jetmysql.SelectStatement, params *parameters.Find<Entity>Params) jetmysql.SelectStatement`:
-     - собирает `WHERE` через `mysql.And(...)`, `ORDER BY` через `mysql.OrderByColumn(...)`,
-       `LIMIT` и `OFFSET`;
+     - собирает доменные `conditions` и `orderBy` и делегирует финальную сборку
+       в `mysql.ApplyQuery(stmt, table.<Table>, mysql.Query{..., WithDeleted: false})`;
+     - в `builderMaker` всегда захардкожено `WithDeleted: false` — `mysql.ApplyQuery`
+       автоматически добавляет `<table_or_alias>.deleted_at IS NULL` для любой
+       таблицы с колонкой `deleted_at` (через сгенерированный `cmd/jetgen` интерфейс
+       `mysql.SoftDeletableTable` в `table_soft_delete.go`). Вручную `DeletedAt.IS_NULL()`
+       в `builderMaker` писать не нужно; если для истории действительно нужно чтение
+       удалённой записи, это оформляется отдельным явным методом репозитория;
      - для `*[]T` с `len(*v) == 0` добавляет `jetmysql.Bool(false)`, чтобы не
        генерировать невалидный `IN ()`;
      - пустой `Sort` не добавляет `ORDER BY`;
-     - для таблиц с `deleted_at` по умолчанию добавляет `DeletedAt.IS_NULL()`,
-       если не передан `WithDeleted: true`.
+     - для `UPDATE`/`Delete` на soft-deletable таблицах используется `mysql.NotDeleted(table.<Table>)`.
    - `raw_repository.go` — read-side (`Raw<Entity>Repository` / `MysqlRaw<Entity>Repository`):
      - принимает `*mysql.Connection`, внутри создаёт `&<entity>BuilderMaker{}`;
      - методы: `FindOne`, `FindMany`, `Count` (принимают `*parameters.Find<Entity>Params`,

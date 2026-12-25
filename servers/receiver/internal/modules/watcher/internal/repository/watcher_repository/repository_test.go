@@ -45,7 +45,7 @@ func TestRawWatcherRepositorySelectStatementDefaultsToNotDeleted(t *testing.T) {
 	}
 }
 
-func TestWatcherBuilderMakerWithDeletedAndSort(t *testing.T) {
+func TestWatcherBuilderMakerIdsNullMatchAndSort(t *testing.T) {
 	repo := NewMysqlRawWatcherRepository(nil)
 
 	ids := []int{3, 5}
@@ -55,18 +55,14 @@ func TestWatcherBuilderMakerWithDeletedAndSort(t *testing.T) {
 	query, args := repo.selectStatement(&parameters.FindWatcherParams{
 		Ids:           &ids,
 		HasTraceMatch: &hasTraceMatch,
-		WithDeleted:   true,
 		Sort: []parameters.WatcherSort{
 			{Field: parameters.WatcherSortFieldId, Direction: mysql.SortDesc},
 		},
 		Limit: &limit,
 	}).Sql()
 
-	if strings.Contains(query, "watchers.deleted_at IS NULL") {
-		t.Fatalf("expected deleted_at filter omitted with WithDeleted=true, got:\n%s", query)
-	}
-
 	for _, fragment := range []string{
+		"watchers.deleted_at IS NULL",
 		"watchers.id IN (?, ?)",
 		"watchers.trace_match IS NULL",
 		"ORDER BY watchers.id DESC",
@@ -89,10 +85,10 @@ func TestWatcherBuilderMakerEmptyOrNilSlicePointerProducesFalseCondition(t *test
 	emptySlice := []int{}
 
 	for _, ids := range []*[]int{&nilSlice, &emptySlice} {
-		query, args := repo.selectStatement(&parameters.FindWatcherParams{Ids: ids, WithDeleted: true}).Sql()
+		query, args := repo.selectStatement(&parameters.FindWatcherParams{Ids: ids}).Sql()
 
-		if !strings.Contains(query, "WHERE ?") || len(args) != 1 || args[0] != false {
-			t.Fatalf("expected false predicate for empty Ids pointer, got sql=%q args=%#v", query, args)
+		if !strings.Contains(query, "watchers.deleted_at IS NULL") || !strings.Contains(query, "AND ?") || len(args) != 1 || args[0] != false {
+			t.Fatalf("expected deleted_at IS NULL AND false predicate for empty Ids pointer, got sql=%q args=%#v", query, args)
 		}
 	}
 }

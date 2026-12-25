@@ -79,15 +79,14 @@ func TestMysqlWatcherRepositoriesIntegration(t *testing.T) {
 			expectedIds: []int{disabledId},
 		},
 		{
-			name: "with deleted includes soft-deleted watcher",
+			name: "all active rows exclude soft-deleted watcher",
 			params: &parameters.FindWatcherParams{
-				Ids:         &allIds,
-				WithDeleted: true,
+				Ids: &allIds,
 				Sort: []parameters.WatcherSort{
 					{Field: parameters.WatcherSortFieldId, Direction: mysql.SortAsc},
 				},
 			},
-			expectedIds: []int{enabledId, disabledId, noMatchId, deletedId},
+			expectedIds: []int{enabledId, disabledId, noMatchId},
 		},
 	}
 
@@ -110,13 +109,6 @@ func TestMysqlWatcherRepositoriesIntegration(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, existsDeleted)
-
-	existsWithDeleted, err := writeRepo.Exists(ctx, &parameters.FindWatcherParams{
-		Id:          testkit.Ptr(deletedId),
-		WithDeleted: true,
-	})
-	require.NoError(t, err)
-	assert.True(t, existsWithDeleted)
 
 	countActive, err := rawRepo.Count(ctx, &parameters.FindWatcherParams{
 		Ids: &allIds,

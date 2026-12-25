@@ -100,8 +100,10 @@ func (r *MysqlWatcherRepository) Delete(ctx context.Context, id int) error {
 		UPDATE(table.Watchers.DeletedAt).
 		SET(jetmysql.TimestampT(now)).
 		WHERE(
-			table.Watchers.ID.EQ(jetmysql.Int(int64(id))).
-				AND(table.Watchers.DeletedAt.IS_NULL()),
+			mysql.And(
+				table.Watchers.ID.EQ(jetmysql.Int(int64(id))),
+				mysql.NotDeleted(table.Watchers),
+			),
 		).
 		ExecContext(ctx, db)
 

@@ -71,3 +71,60 @@ func TestOptionalDistinguishesUnsetFromNil(t *testing.T) {
 		t.Fatalf("unexpected present Optional: %+v", present)
 	}
 }
+
+func TestNotDeletedDetectsSoftDeletableTablesAndAliases(t *testing.T) {
+	if got := NotDeleted(table.Services); got != nil {
+		t.Fatalf("expected nil for table without deleted_at, got %v", got)
+	}
+
+	watchersCond := NotDeleted(table.Watchers)
+	if watchersCond == nil {
+		t.Fatal("expected non-nil condition for watchers table")
+	}
+
+	query, _ := jetmysql.SELECT(table.Watchers.ID).FROM(table.Watchers).WHERE(watchersCond).Sql()
+	if !strings.Contains(query, "watchers.deleted_at IS NULL") {
+		t.Fatalf("expected watchers.deleted_at IS NULL, got:\n%s", query)
+	}
+
+	aliased := table.Watchers.AS("w")
+	aliasedQuery, _ := jetmysql.SELECT(aliased.ID).FROM(aliased).WHERE(NotDeleted(aliased)).Sql()
+	if !strings.Contains(aliasedQuery, "w.deleted_at IS NULL") {
+		t.Fatalf("expected w.deleted_at IS NULL for aliased table, got:\n%s", aliasedQuery)
+	}
+}
+
+func TestApplyQueryAddsSoftDeleteByDefaultAndSkipsWhenWithDeleted(t *testing.T) {
+	defaultQuery, args := ApplyQuery(
+		jetmysql.SELECT(table.Watchers.ID).FROM(table.Watchers),
+		table.Watchers,
+		Query{
+			Conditions: []jetmysql.BoolExpression{
+				table.Watchers.Enabled.EQ(jetmysql.Bool(true)),
+			},
+		},
+	).Sql()
+
+	if !strings.Contains(defaultQuery, "watchers.deleted_at IS NULL") || !strings.Contains(defaultQuery, "watchers.enabled = ?") {
+		t.Fatalf("expected soft-delete + enabled condition, got:\n%s", defaultQuery)
+	}
+
+	if len(args) != 1 || args[0] != true {
+		t.Fatalf("unexpected args: %#v", args)
+	}
+
+	withDeletedQuery, _ := ApplyQuery(
+		jetmysql.SELECT(table.Watchers.ID).FROM(table.Watchers),
+		table.Watchers,
+		Query{
+			Conditions: []jetmysql.BoolExpression{
+				table.Watchers.Enabled.EQ(jetmysql.Bool(true)),
+			},
+			WithDeleted: true,
+		},
+	).Sql()
+
+	if strings.Contains(withDeletedQuery, "deleted_at") {
+		t.Fatalf("expected deleted_at omitted when WithDeleted=true, got:\n%s", withDeletedQuery)
+	}
+}
