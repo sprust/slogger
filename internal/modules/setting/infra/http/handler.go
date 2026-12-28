@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"slogger/internal/modules/common/infra/http/urlHttpHelper"
 	"slogger/internal/modules/setting/entities"
 	"slogger/internal/modules/setting/internal/domain/usecases/findSettingsByAdminUseCase"
 	"slogger/internal/modules/setting/internal/domain/usecases/resetSettingByAdminUseCase"
@@ -32,10 +33,12 @@ func NewHandler(
 }
 
 func (h *Handler) Mount(r chi.Router) {
+	keyPath := urlHttpHelper.EnumPath("key", entities.AllSettingKeys())
+
 	r.Route("/settings", func(r chi.Router) {
 		r.Get("/", h.Index)
-		r.Patch("/{key}", h.Update)
-		r.Delete("/{key}", h.Reset)
+		r.Patch(keyPath, h.Update)
+		r.Delete(keyPath, h.Reset)
 	})
 }
 
@@ -52,9 +55,11 @@ func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	key, ok := parseKeyParam(w, r)
+	key, err := urlHttpHelper.ParseEnumParam(r, "key", entities.ParseSettingKey)
 
-	if !ok {
+	if err != nil {
+		httpserver.WriteMappedError(w, err, mapError)
+
 		return
 	}
 
@@ -64,11 +69,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.updateSettingByAdminUseCase.Handle(
+	if updateErr := h.updateSettingByAdminUseCase.Handle(
 		r.Context(),
 		parameters.NewUpdateSettingParams(key, *req.Value),
-	); err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
+	); updateErr != nil {
+		httpserver.WriteMappedError(w, updateErr, mapError)
 
 		return
 	}
@@ -77,30 +82,19 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Reset(w http.ResponseWriter, r *http.Request) {
-	key, ok := parseKeyParam(w, r)
+	key, err := urlHttpHelper.ParseEnumParam(r, "key", entities.ParseSettingKey)
 
-	if !ok {
-		return
-	}
-
-	if err := h.resetSettingByAdminUseCase.Handle(r.Context(), key); err != nil {
+	if err != nil {
 		httpserver.WriteMappedError(w, err, mapError)
 
 		return
 	}
 
-	httpserver.WriteEmpty(w, http.StatusOK)
-}
+	if resetErr := h.resetSettingByAdminUseCase.Handle(r.Context(), key); resetErr != nil {
+		httpserver.WriteMappedError(w, resetErr, mapError)
 
-func parseKeyParam(w http.ResponseWriter, r *http.Request) (entities.SettingKey, bool) {
-	rawKey := chi.URLParam(r, "key")
-	key, ok := entities.ParseSettingKey(rawKey)
-
-	if !ok {
-		httpserver.WriteError(w, http.StatusNotFound, "Not Found")
-
-		return "", false
+		return
 	}
 
-	return key, true
+	httpserver.WriteEmpty(w, http.StatusOK)
 }

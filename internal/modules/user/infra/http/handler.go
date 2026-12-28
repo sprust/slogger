@@ -2,10 +2,10 @@ package userHttp
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
+	"slogger/internal/modules/common/infra/http/urlHttpHelper"
 	"slogger/internal/modules/user/internal/domain/usecases/createUserByAdminUseCase"
 	"slogger/internal/modules/user/internal/domain/usecases/findUsersByAdminUseCase"
 	"slogger/internal/modules/user/internal/domain/usecases/updateUserByAdminUseCase"
@@ -35,7 +35,7 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Route("/users", func(r chi.Router) {
 		r.Get("/", h.Index)
 		r.Post("/", h.Create)
-		r.Patch("/{id:[0-9]+}", h.Update)
+		r.Patch(urlHttpHelper.IntPath("id"), h.Update)
 	})
 }
 
@@ -78,9 +78,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseIdParam(w, r)
+	id, err := urlHttpHelper.ParseIntParam(r, "id")
 
-	if !ok {
+	if err != nil {
+		httpserver.WriteMappedError(w, err, mapError)
+
 		return
 	}
 
@@ -90,7 +92,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.updateUserByAdminUseCase.Handle(
+	user, userErr := h.updateUserByAdminUseCase.Handle(
 		r.Context(),
 		parameters.NewUpdateUserParams(
 			id,
@@ -99,24 +101,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		),
 	)
 
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
+	if userErr != nil {
+		httpserver.WriteMappedError(w, userErr, mapError)
 
 		return
 	}
 
 	httpserver.WriteData(w, http.StatusOK, makeUserResource(user))
-}
-
-func parseIdParam(w http.ResponseWriter, r *http.Request) (int, bool) {
-	rawId := chi.URLParam(r, "id")
-	id, err := strconv.Atoi(rawId)
-
-	if err != nil || id <= 0 {
-		httpserver.WriteError(w, http.StatusNotFound, "Not Found")
-
-		return 0, false
-	}
-
-	return id, true
 }

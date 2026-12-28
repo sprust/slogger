@@ -11,6 +11,7 @@ import (
 
 	"slogger/internal/config"
 	authHttp "slogger/internal/modules/auth/infra/http"
+	commonHttp "slogger/internal/modules/common/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
 	settingHttp "slogger/internal/modules/setting/infra/http"
 	toolsHttp "slogger/internal/modules/tools/infra/http"
@@ -61,10 +62,14 @@ func newRouter(
 	toolsHandler *toolsHttp.Handler,
 	userHandler *userHttp.Handler,
 ) chi.Router {
+	httpserver.SetGlobalErrorMappers(commonHttp.MapError)
+
 	router := chi.NewRouter()
 	router.Use(httpserver.Recoverer)
 	router.Use(httpserver.AccessLog)
 	router.Use(httpserver.CORS)
+	router.NotFound(commonHttp.NotFoundHandler)
+	router.MethodNotAllowed(commonHttp.MethodNotAllowedHandler)
 
 	router.Route("/admin-api", func(r chi.Router) {
 		authHandler.MountPublic(r)

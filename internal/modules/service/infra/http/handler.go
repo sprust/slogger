@@ -2,10 +2,10 @@ package serviceHttp
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
+	"slogger/internal/modules/common/infra/http/urlHttpHelper"
 	"slogger/internal/modules/service/internal/domain/usecases/createServiceByAdminUseCase"
 	"slogger/internal/modules/service/internal/domain/usecases/findServiceByAdminUseCase"
 	"slogger/internal/modules/service/internal/domain/usecases/findServicesByAdminUseCase"
@@ -40,12 +40,14 @@ func NewHandler(
 }
 
 func (h *Handler) Mount(r chi.Router) {
+	idPath := urlHttpHelper.IntPath("id")
+
 	r.Route("/services", func(r chi.Router) {
 		r.Get("/", h.Index)
 		r.Post("/", h.Create)
 		r.Patch("/positions", h.Sort)
-		r.Get("/{id:[0-9]+}", h.Show)
-		r.Patch("/{id:[0-9]+}", h.Update)
+		r.Get(idPath, h.Show)
+		r.Patch(idPath, h.Update)
 	})
 }
 
@@ -62,16 +64,18 @@ func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Show(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseIdParam(w, r)
-
-	if !ok {
-		return
-	}
-
-	service, err := h.findServiceByAdminUseCase.Handle(r.Context(), id)
+	id, err := urlHttpHelper.ParseIntParam(r, "id")
 
 	if err != nil {
 		httpserver.WriteMappedError(w, err, mapError)
+
+		return
+	}
+
+	service, serviceErr := h.findServiceByAdminUseCase.Handle(r.Context(), id)
+
+	if serviceErr != nil {
+		httpserver.WriteMappedError(w, serviceErr, mapError)
 
 		return
 	}
@@ -101,9 +105,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseIdParam(w, r)
+	id, err := urlHttpHelper.ParseIntParam(r, "id")
 
-	if !ok {
+	if err != nil {
+		httpserver.WriteMappedError(w, err, mapError)
+
 		return
 	}
 
@@ -113,13 +119,13 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	service, err := h.updateServiceByAdminUseCase.Handle(
+	service, serviceErr := h.updateServiceByAdminUseCase.Handle(
 		r.Context(),
 		parameters.NewUpdateServiceByAdminParams(id, req.Name),
 	)
 
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
+	if serviceErr != nil {
+		httpserver.WriteMappedError(w, serviceErr, mapError)
 
 		return
 	}
@@ -152,17 +158,4 @@ func (h *Handler) Sort(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpserver.WriteEmpty(w, http.StatusOK)
-}
-
-func parseIdParam(w http.ResponseWriter, r *http.Request) (int, bool) {
-	rawId := chi.URLParam(r, "id")
-	id, err := strconv.Atoi(rawId)
-
-	if err != nil || id <= 0 {
-		httpserver.WriteError(w, http.StatusNotFound, "Not Found")
-
-		return 0, false
-	}
-
-	return id, true
 }
