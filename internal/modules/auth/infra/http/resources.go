@@ -1,8 +1,13 @@
 package authHttp
 
-import "slogger/internal/modules/auth/internal/objects"
+import (
+	"slogger/internal/modules/auth/internal/objects"
+	"slogger/pkg/foundation/httpserver/resource"
+)
 
-type loggedUserResource struct {
+type LoggedUserResource struct {
+	resource.Base
+
 	Id        int     `json:"id"`
 	FirstName string  `json:"first_name"`
 	LastName  *string `json:"last_name"`
@@ -10,8 +15,8 @@ type loggedUserResource struct {
 	ApiToken  string  `json:"api_token"`
 }
 
-func makeLoggedUserResource(user *objects.LoggedUser) loggedUserResource {
-	return loggedUserResource{
+func NewLoggedUserResource(user *objects.LoggedUser) *LoggedUserResource {
+	return &LoggedUserResource{
 		Id:        user.Id(),
 		FirstName: user.FirstName(),
 		LastName:  user.LastName(),

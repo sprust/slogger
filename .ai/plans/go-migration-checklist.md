@@ -18,7 +18,7 @@
 - [x] Глобальный soft-delete через сгенерированный `table_soft_delete.go` (`mysql.SoftDeletableTable`) и `mysql.ApplyQuery(..., WithDeleted: false)`.
 - [x] Интеграционные тесты в стиле Laravel: `.env.testing`, `internal/testkit` с guard против рабочих БД, `testfactory`, `make test-integration` поверх tmpfs (`make test-prepare`).
 - [x] Архитектура модулей `internal/modules/<mod>/infra/<transport>` с изоляцией зависимостей между бинарниками (`cmd/receiver` без HTTP/CLI, `cmd/http` без CLI).
-- [x] HTTP-фундамент: `cmd/http`, `chi/v5`, `validator/v10`, `pkg/foundation/httpserver` (`Recoverer`, `AccessLog`, `CORS`, `DecodeAndValidate` с Laravel-совместимым `422`, `WriteData`/`WriteEmpty`/`WriteError`, `ErrorMapper`).
+- [x] HTTP-фундамент: `cmd/http`, `chi/v5`, `validator/v10`, 3 пакета `pkg/foundation/httpserver` (сервер, MW, `Responder`, `HTTPError`/`ErrorMapper`), `pkg/foundation/httpserver/resource` (`Resource`, `Base`, `Collection`, `Map`, `MapIfNotNil`, `FormatDateTime*`) и `pkg/foundation/httpserver/router` (`Route`/`New`, `EmptyRequest`, `DecodeRequest` по `path`+`json`, `router.JSON`, `router.Response`), плюс `common/infra/http/urlHttpHelper`.
 - [x] Docker + Nginx (Strangler Fig): сервис `go-http` в `docker-compose.yml`, сборка всех бинарников в `docker/receiver/Dockerfile` и `makefile`, проксирование перенесённых маршрутов из `docker/nginx/templates/default.conf.template`.
 - [x] Временный контракт фронтенда `frontend/src/api-schema/go-admin-api.ts` (подмешивается в `ApiContainer.get()`), чтобы перенесённые роуты сразу удалялись из PHP и `admin-api-openapi-scheme.json`.
 - [x] CLI-фундамент: `cmd/console` на `spf13/cobra`, `pkg/foundation/console` (`Prompt`, `PromptSecret` через `x/term`, `WriteTable`), `make console c="..."`.

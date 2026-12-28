@@ -10,6 +10,7 @@ type createUserRequest struct {
 }
 
 type updateUserRequest struct {
+	Id        int     `path:"id" json:"-"`
 	FirstName string  `json:"first_name" validate:"required,min=1,max=255"`
 	LastName  *string `json:"last_name" validate:"omitempty,max=255"`
 }

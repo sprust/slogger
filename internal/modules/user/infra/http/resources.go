@@ -2,14 +2,14 @@ package userHttp
 
 import (
 	"strings"
-	"time"
 
 	"slogger/internal/modules/user/internal/objects"
+	"slogger/pkg/foundation/httpserver/resource"
 )
 
-const dateTimeFormat = "2006-01-02 15:04:05"
+type UserResource struct {
+	resource.Base
 
-type userResource struct {
 	Id        int     `json:"id"`
 	FirstName string  `json:"first_name"`
 	LastName  *string `json:"last_name"`
@@ -18,33 +18,15 @@ type userResource struct {
 	UpdatedAt string  `json:"updated_at"`
 }
 
-func makeUserResource(raw *objects.RawUser) userResource {
-	return userResource{
+func NewUserResource(raw *objects.RawUser) *UserResource {
+	return &UserResource{
 		Id:        raw.Id(),
 		FirstName: raw.FirstName(),
 		LastName:  raw.LastName(),
 		Email:     maskEmail(raw.Email()),
-		CreatedAt: formatDateTime(raw.CreatedAt()),
-		UpdatedAt: formatDateTime(raw.UpdatedAt()),
+		CreatedAt: resource.FormatDateTime(raw.CreatedAt()),
+		UpdatedAt: resource.FormatDateTime(raw.UpdatedAt()),
 	}
-}
-
-func makeUserResources(items []*objects.RawUser) []userResource {
-	resources := make([]userResource, 0, len(items))
-
-	for _, item := range items {
-		resources = append(resources, makeUserResource(item))
-	}
-
-	return resources
-}
-
-func formatDateTime(value *time.Time) string {
-	if value == nil {
-		return ""
-	}
-
-	return value.UTC().Format(dateTimeFormat)
 }
 
 func maskEmail(email string) string {

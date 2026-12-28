@@ -1,7 +1,7 @@
 package userHttp
 
 import (
-	"net/http"
+	"context"
 
 	"github.com/go-chi/chi/v5"
 
@@ -10,7 +10,8 @@ import (
 	"slogger/internal/modules/user/internal/domain/usecases/findUsersByAdminUseCase"
 	"slogger/internal/modules/user/internal/domain/usecases/updateUserByAdminUseCase"
 	"slogger/internal/modules/user/internal/parameters"
-	"slogger/pkg/foundation/httpserver"
+	"slogger/pkg/foundation/httpserver/resource"
+	"slogger/pkg/foundation/httpserver/router"
 )
 
 type Handler struct {
@@ -32,34 +33,25 @@ func NewHandler(
 }
 
 func (h *Handler) Mount(r chi.Router) {
-	r.Route("/users", func(r chi.Router) {
-		r.Get("/", h.Index)
-		r.Post("/", h.Create)
-		r.Patch(urlHttpHelper.IntPath("id"), h.Update)
+	router.Route(r, "/users", mapError, func(r *router.Router) {
+		r.Get("/", router.JSON(h.Index))
+		r.Post("/", router.JSON(h.Create))
+		r.Patch(urlHttpHelper.IntPath("id"), router.JSON(h.Update))
 	})
 }
 
-func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
-	users, err := h.findUsersByAdminUseCase.Handle(r.Context())
-
+func (h *Handler) Index(ctx context.Context, _ *router.EmptyRequest) (*resource.Collection[*UserResource], error) {
+	users, err := h.findUsersByAdminUseCase.Handle(ctx)
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeUserResources(users))
+	return resource.Map(users, NewUserResource), nil
 }
 
-func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
-	var req createUserRequest
-
-	if !httpserver.DecodeAndValidate(w, r, &req) {
-		return
-	}
-
+func (h *Handler) Create(ctx context.Context, req *createUserRequest) (*UserResource, error) {
 	user, err := h.createUserByAdminUseCase.Handle(
-		r.Context(),
+		ctx,
 		parameters.NewCreateUserParams(
 			req.FirstName,
 			normalizeOptionalString(req.LastName),
@@ -67,45 +59,25 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			req.Password,
 		),
 	)
-
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeUserResource(user))
+	return NewUserResource(user), nil
 }
 
-func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	id, err := urlHttpHelper.ParseIntParam(r, "id")
-
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
-	}
-
-	var req updateUserRequest
-
-	if !httpserver.DecodeAndValidate(w, r, &req) {
-		return
-	}
-
-	user, userErr := h.updateUserByAdminUseCase.Handle(
-		r.Context(),
+func (h *Handler) Update(ctx context.Context, req *updateUserRequest) (*UserResource, error) {
+	user, err := h.updateUserByAdminUseCase.Handle(
+		ctx,
 		parameters.NewUpdateUserParams(
-			id,
+			req.Id,
 			req.FirstName,
 			normalizeOptionalString(req.LastName),
 		),
 	)
-
-	if userErr != nil {
-		httpserver.WriteMappedError(w, userErr, mapError)
-
-		return
+	if err != nil {
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeUserResource(user))
+	return NewUserResource(user), nil
 }

@@ -1,7 +1,7 @@
 package settingHttp
 
 import (
-	"net/http"
+	"context"
 
 	"github.com/go-chi/chi/v5"
 
@@ -11,7 +11,8 @@ import (
 	"slogger/internal/modules/setting/internal/domain/usecases/resetSettingByAdminUseCase"
 	"slogger/internal/modules/setting/internal/domain/usecases/updateSettingByAdminUseCase"
 	"slogger/internal/modules/setting/internal/parameters"
-	"slogger/pkg/foundation/httpserver"
+	"slogger/pkg/foundation/httpserver/resource"
+	"slogger/pkg/foundation/httpserver/router"
 )
 
 type Handler struct {
@@ -35,66 +36,37 @@ func NewHandler(
 func (h *Handler) Mount(r chi.Router) {
 	keyPath := urlHttpHelper.EnumPath("key", entities.AllSettingKeys())
 
-	r.Route("/settings", func(r chi.Router) {
-		r.Get("/", h.Index)
-		r.Patch(keyPath, h.Update)
-		r.Delete(keyPath, h.Reset)
+	router.Route(r, "/settings", mapError, func(r *router.Router) {
+		r.Get("/", router.JSON(h.Index))
+		r.Patch(keyPath, router.JSON(h.Update))
+		r.Delete(keyPath, router.JSON(h.Reset))
 	})
 }
 
-func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
-	settings, err := h.findSettingsByAdminUseCase.Handle(r.Context())
-
+func (h *Handler) Index(ctx context.Context, _ *router.EmptyRequest) (*resource.Collection[*SettingResource], error) {
+	settings, err := h.findSettingsByAdminUseCase.Handle(ctx)
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeSettingResources(settings))
+	return resource.Map(settings, NewSettingResource), nil
 }
 
-func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	key, err := urlHttpHelper.ParseEnumParam(r, "key", entities.ParseSettingKey)
-
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+func (h *Handler) Update(ctx context.Context, req *updateSettingRequest) (resource.Resource, error) {
+	if err := h.updateSettingByAdminUseCase.Handle(
+		ctx,
+		parameters.NewUpdateSettingParams(req.Key, *req.Value),
+	); err != nil {
+		return nil, err
 	}
 
-	var req updateSettingRequest
-
-	if !httpserver.DecodeAndValidate(w, r, &req) {
-		return
-	}
-
-	if updateErr := h.updateSettingByAdminUseCase.Handle(
-		r.Context(),
-		parameters.NewUpdateSettingParams(key, *req.Value),
-	); updateErr != nil {
-		httpserver.WriteMappedError(w, updateErr, mapError)
-
-		return
-	}
-
-	httpserver.WriteEmpty(w, http.StatusOK)
+	return nil, nil
 }
 
-func (h *Handler) Reset(w http.ResponseWriter, r *http.Request) {
-	key, err := urlHttpHelper.ParseEnumParam(r, "key", entities.ParseSettingKey)
-
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+func (h *Handler) Reset(ctx context.Context, req *settingKeyRequest) (resource.Resource, error) {
+	if err := h.resetSettingByAdminUseCase.Handle(ctx, req.Key); err != nil {
+		return nil, err
 	}
 
-	if resetErr := h.resetSettingByAdminUseCase.Handle(r.Context(), key); resetErr != nil {
-		httpserver.WriteMappedError(w, resetErr, mapError)
-
-		return
-	}
-
-	httpserver.WriteEmpty(w, http.StatusOK)
+	return nil, nil
 }

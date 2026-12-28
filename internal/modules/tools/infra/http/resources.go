@@ -1,21 +1,20 @@
 package toolsHttp
 
-import "slogger/internal/modules/tools/internal/objects"
+import (
+	"slogger/internal/modules/tools/internal/objects"
+	"slogger/pkg/foundation/httpserver/resource"
+)
 
-type toolLinkResource struct {
+type ToolLinkResource struct {
+	resource.Base
+
 	Name string `json:"name"`
 	Url  string `json:"url"`
 }
 
-func makeToolLinkResources(items []*objects.ToolLink) []toolLinkResource {
-	resources := make([]toolLinkResource, 0, len(items))
-
-	for _, item := range items {
-		resources = append(resources, toolLinkResource{
-			Name: item.Name(),
-			Url:  item.Url(),
-		})
+func NewToolLinkResource(item *objects.ToolLink) *ToolLinkResource {
+	return &ToolLinkResource{
+		Name: item.Name(),
+		Url:  item.Url(),
 	}
-
-	return resources
 }

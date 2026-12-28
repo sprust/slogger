@@ -1,7 +1,7 @@
 package mcpHttp
 
 import (
-	"net/http"
+	"context"
 
 	"github.com/go-chi/chi/v5"
 
@@ -14,7 +14,8 @@ import (
 	"slogger/internal/modules/mcp/internal/domain/usecases/regenerateMcpTokenByAdminUseCase"
 	"slogger/internal/modules/mcp/internal/domain/usecases/updateMcpByAdminUseCase"
 	"slogger/internal/modules/mcp/internal/parameters"
-	"slogger/pkg/foundation/httpserver"
+	"slogger/pkg/foundation/httpserver/resource"
+	"slogger/pkg/foundation/httpserver/router"
 )
 
 type Handler struct {
@@ -50,145 +51,81 @@ func NewHandler(
 func (h *Handler) Mount(r chi.Router) {
 	idPath := urlHttpHelper.IntPath("id")
 
-	r.Route("/mcps", func(r chi.Router) {
-		r.Get("/", h.Index)
-		r.Post("/", h.Create)
-		r.Get("/settings", h.Settings)
-		r.Get(idPath, h.Show)
-		r.Patch(idPath, h.Update)
-		r.Patch(idPath+"/token", h.RegenerateToken)
-		r.Delete(idPath, h.Delete)
+	router.Route(r, "/mcps", mapError, func(r *router.Router) {
+		r.Get("/", router.JSON(h.Index))
+		r.Post("/", router.JSON(h.Create))
+		r.Get("/settings", router.JSON(h.Settings))
+		r.Get(idPath, router.JSON(h.Show))
+		r.Patch(idPath, router.JSON(h.Update))
+		r.Patch(idPath+"/token", router.JSON(h.RegenerateToken))
+		r.Delete(idPath, router.JSON(h.Delete))
 	})
 }
 
-func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
-	items, err := h.findMcpsByAdminUseCase.Handle(r.Context())
-
+func (h *Handler) Index(ctx context.Context, _ *router.EmptyRequest) (*resource.Collection[*McpResource], error) {
+	items, err := h.findMcpsByAdminUseCase.Handle(ctx)
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeMcpResources(items))
+	return resource.Map(items, NewMcpResource), nil
 }
 
-func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Settings(_ context.Context, _ *router.EmptyRequest) (*McpSettingsResource, error) {
 	settings, err := h.findMcpSettingsByAdminUseCase.Handle()
-
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeMcpSettingsResource(settings))
+	return NewMcpSettingsResource(settings), nil
 }
 
-func (h *Handler) Show(w http.ResponseWriter, r *http.Request) {
-	id, err := urlHttpHelper.ParseIntParam(r, "id")
-
+func (h *Handler) Show(ctx context.Context, req *mcpIdRequest) (*McpResource, error) {
+	item, err := h.findMcpByAdminUseCase.Handle(ctx, req.Id)
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	item, mcpErr := h.findMcpByAdminUseCase.Handle(r.Context(), id)
-
-	if mcpErr != nil {
-		httpserver.WriteMappedError(w, mcpErr, mapError)
-
-		return
-	}
-
-	httpserver.WriteData(w, http.StatusOK, makeMcpResource(item))
+	return NewMcpResource(item), nil
 }
 
-func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
-	var req createMcpRequest
-
-	if !httpserver.DecodeAndValidate(w, r, &req) {
-		return
-	}
-
+func (h *Handler) Create(ctx context.Context, req *createMcpRequest) (*McpResource, error) {
 	item, err := h.createMcpByAdminUseCase.Handle(
-		r.Context(),
+		ctx,
 		parameters.NewCreateMcpByAdminParams(req.Name),
 	)
-
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeMcpResource(item))
+	return NewMcpResource(item), nil
 }
 
-func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	id, err := urlHttpHelper.ParseIntParam(r, "id")
-
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
-	}
-
-	var req updateMcpRequest
-
-	if !httpserver.DecodeAndValidate(w, r, &req) {
-		return
-	}
-
-	item, mcpErr := h.updateMcpByAdminUseCase.Handle(
-		r.Context(),
-		parameters.NewUpdateMcpParams(id, req.Name, *req.Enabled),
+func (h *Handler) Update(ctx context.Context, req *updateMcpRequest) (*McpResource, error) {
+	item, err := h.updateMcpByAdminUseCase.Handle(
+		ctx,
+		parameters.NewUpdateMcpParams(req.Id, req.Name, *req.Enabled),
 	)
-
-	if mcpErr != nil {
-		httpserver.WriteMappedError(w, mcpErr, mapError)
-
-		return
+	if err != nil {
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeMcpResource(item))
+	return NewMcpResource(item), nil
 }
 
-func (h *Handler) RegenerateToken(w http.ResponseWriter, r *http.Request) {
-	id, err := urlHttpHelper.ParseIntParam(r, "id")
-
+func (h *Handler) RegenerateToken(ctx context.Context, req *mcpIdRequest) (*McpResource, error) {
+	item, err := h.regenerateMcpTokenByAdminUseCase.Handle(ctx, req.Id)
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	item, mcpErr := h.regenerateMcpTokenByAdminUseCase.Handle(r.Context(), id)
-
-	if mcpErr != nil {
-		httpserver.WriteMappedError(w, mcpErr, mapError)
-
-		return
-	}
-
-	httpserver.WriteData(w, http.StatusOK, makeMcpResource(item))
+	return NewMcpResource(item), nil
 }
 
-func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
-	id, err := urlHttpHelper.ParseIntParam(r, "id")
-
-	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+func (h *Handler) Delete(ctx context.Context, req *mcpIdRequest) (resource.Resource, error) {
+	if err := h.deleteMcpByAdminUseCase.Handle(ctx, req.Id); err != nil {
+		return nil, err
 	}
 
-	if mcpErr := h.deleteMcpByAdminUseCase.Handle(r.Context(), id); mcpErr != nil {
-		httpserver.WriteMappedError(w, mcpErr, mapError)
-
-		return
-	}
-
-	httpserver.WriteEmpty(w, http.StatusOK)
+	return nil, nil
 }

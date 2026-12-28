@@ -1,79 +1,31 @@
 package httpserver
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+
+	"slogger/pkg/foundation/httpserver/resource"
 )
 
-type sampleRequest struct {
-	Name string `json:"name" validate:"required,min=1,max=10"`
-	Ids  *[]int `json:"ids" validate:"omitempty,unique"`
+type sampleResource struct {
+	resource.Base
+
+	Id   int    `json:"id"`
+	Name string `json:"name"`
 }
 
-func TestDecodeAndValidateSuccess(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"billing","ids":[1,2]}`))
-	rec := httptest.NewRecorder()
-
-	var payload sampleRequest
-	ok := DecodeAndValidate(rec, req, &payload)
-
-	require.True(t, ok)
-	assert.Equal(t, "billing", payload.Name)
-	require.NotNil(t, payload.Ids)
-	assert.Equal(t, []int{1, 2}, *payload.Ids)
+type sampleResponder struct {
+	body string
 }
 
-func TestDecodeAndValidateRejectsInvalidPayloads(t *testing.T) {
-	cases := []struct {
-		name           string
-		body           string
-		expectedStatus int
-		expectedField  string
-	}{
-		{
-			name:           "empty name",
-			body:           `{"name":""}`,
-			expectedStatus: http.StatusUnprocessableEntity,
-			expectedField:  "name",
-		},
-		{
-			name:           "duplicate ids",
-			body:           `{"name":"ok","ids":[1,1]}`,
-			expectedStatus: http.StatusUnprocessableEntity,
-			expectedField:  "ids",
-		},
-		{
-			name:           "malformed json",
-			body:           `{broken`,
-			expectedStatus: http.StatusUnprocessableEntity,
-			expectedField:  "body",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
-			rec := httptest.NewRecorder()
-
-			var payload sampleRequest
-			ok := DecodeAndValidate(rec, req, &payload)
-
-			assert.False(t, ok)
-			assert.Equal(t, tc.expectedStatus, rec.Code)
-
-			var body errorEnvelope
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-			assert.NotEmpty(t, body.Message)
-			assert.Contains(t, body.Errors, tc.expectedField)
-		})
-	}
+func (s *sampleResponder) WriteHTTP(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write([]byte(s.body))
 }
 
 func TestRecovererReturnsSafe500(t *testing.T) {
@@ -90,7 +42,7 @@ func TestRecovererReturnsSafe500(t *testing.T) {
 	assert.JSONEq(t, `{"message":"Server Error"}`, rec.Body.String())
 }
 
-func TestWriteMappedErrorUsesMapperOrFallback500(t *testing.T) {
+func TestWriteMappedErrorUsesHTTPErrorMapperOrFallback500(t *testing.T) {
 	sentinel := errors.New("not found")
 	mapper := func(err error) (*ErrorResponse, bool) {
 		if errors.Is(err, sentinel) {
@@ -99,6 +51,11 @@ func TestWriteMappedErrorUsesMapperOrFallback500(t *testing.T) {
 
 		return nil, false
 	}
+
+	httpErrRec := httptest.NewRecorder()
+	WriteMappedError(httpErrRec, NewValidationError("Bad field", map[string][]string{"name": {"Bad field"}}), mapper)
+	assert.Equal(t, http.StatusUnprocessableEntity, httpErrRec.Code)
+	assert.JSONEq(t, `{"message":"Bad field","errors":{"name":["Bad field"]}}`, httpErrRec.Body.String())
 
 	rec := httptest.NewRecorder()
 	WriteMappedError(rec, sentinel, mapper)
@@ -109,4 +66,59 @@ func TestWriteMappedErrorUsesMapperOrFallback500(t *testing.T) {
 	WriteMappedError(fallbackRec, errors.New("db password leaked"), mapper)
 	assert.Equal(t, http.StatusInternalServerError, fallbackRec.Code)
 	assert.JSONEq(t, `{"message":"Server Error"}`, fallbackRec.Body.String())
+}
+
+func TestHandleWritesRespondersAndErrors(t *testing.T) {
+	sentinel := errors.New("conflict")
+	mapper := func(err error) (*ErrorResponse, bool) {
+		if errors.Is(err, sentinel) {
+			return &ErrorResponse{Status: http.StatusConflict, Message: "Conflict"}, true
+		}
+
+		return nil, false
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/items", nil)
+
+	t.Run("writes OK data responder", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		Handle(func(_ *http.Request) (Responder, error) {
+			return OK(&sampleResource{Id: 1, Name: "alpha"}), nil
+		}, mapper)(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+		assert.JSONEq(t, `{"data":{"id":1,"name":"alpha"}}`, rec.Body.String())
+	})
+
+	t.Run("writes custom responder", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		Handle(func(_ *http.Request) (Responder, error) {
+			return &sampleResponder{body: "chunk"}, nil
+		})(rec, req)
+
+		assert.Equal(t, http.StatusAccepted, rec.Code)
+		assert.Equal(t, "text/plain", rec.Header().Get("Content-Type"))
+		assert.Equal(t, "chunk", rec.Body.String())
+	})
+
+	t.Run("nil responder falls back to 204", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		Handle(func(_ *http.Request) (Responder, error) {
+			return nil, nil
+		})(rec, req)
+
+		assert.Equal(t, http.StatusNoContent, rec.Code)
+		assert.Empty(t, rec.Body.String())
+	})
+
+	t.Run("maps returned error", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		Handle(func(_ *http.Request) (Responder, error) {
+			return nil, sentinel
+		}, mapper)(rec, req)
+
+		assert.Equal(t, http.StatusConflict, rec.Code)
+		assert.JSONEq(t, `{"message":"Conflict"}`, rec.Body.String())
+	})
 }

@@ -1,14 +1,13 @@
 package settingHttp
 
 import (
-	"time"
-
 	"slogger/internal/modules/setting/internal/objects"
+	"slogger/pkg/foundation/httpserver/resource"
 )
 
-const dateTimeFormat = "2006-01-02 15:04:05"
+type SettingResource struct {
+	resource.Base
 
-type settingResource struct {
 	Key          string  `json:"key"`
 	EnvName      string  `json:"env_name"`
 	Description  string  `json:"description"`
@@ -20,33 +19,18 @@ type settingResource struct {
 	UpdatedAt    *string `json:"updated_at"`
 }
 
-func makeSettingResources(items []*objects.Setting) []settingResource {
-	resources := make([]settingResource, 0, len(items))
+func NewSettingResource(item *objects.Setting) *SettingResource {
+	def := item.Definition()
 
-	for _, item := range items {
-		def := item.Definition()
-		resources = append(resources, settingResource{
-			Key:          string(def.Key()),
-			EnvName:      def.EnvName(),
-			Description:  def.Description(),
-			Value:        item.Value(),
-			DefaultValue: item.DefaultValue(),
-			Min:          def.Min(),
-			Max:          def.Max(),
-			IsOverridden: item.IsOverridden(),
-			UpdatedAt:    formatNullableDateTime(item.UpdatedAt()),
-		})
+	return &SettingResource{
+		Key:          string(def.Key()),
+		EnvName:      def.EnvName(),
+		Description:  def.Description(),
+		Value:        item.Value(),
+		DefaultValue: item.DefaultValue(),
+		Min:          def.Min(),
+		Max:          def.Max(),
+		IsOverridden: item.IsOverridden(),
+		UpdatedAt:    resource.FormatNullableDateTime(item.UpdatedAt()),
 	}
-
-	return resources
-}
-
-func formatNullableDateTime(value *time.Time) *string {
-	if value == nil {
-		return nil
-	}
-
-	formatted := value.UTC().Format(dateTimeFormat)
-
-	return &formatted
 }

@@ -1,15 +1,20 @@
 package serviceHttp
 
-import "slogger/internal/modules/service/internal/objects"
-
-const dateTimeLayout = "2006-01-02 15:04:05"
+import (
+	"slogger/internal/modules/service/internal/objects"
+	"slogger/pkg/foundation/httpserver/resource"
+)
 
 type ServiceResource struct {
+	resource.Base
+
 	Id   int    `json:"id"`
 	Name string `json:"name"`
 }
 
 type ServiceDetailResource struct {
+	resource.Base
+
 	Id        int    `json:"id"`
 	Name      string `json:"name"`
 	UniqueKey string `json:"unique_key"`
@@ -18,31 +23,20 @@ type ServiceDetailResource struct {
 	CreatedAt string `json:"created_at"`
 }
 
-func makeServiceResources(items []*objects.RawService) []ServiceResource {
-	result := make([]ServiceResource, 0, len(items))
-
-	for _, item := range items {
-		result = append(result, ServiceResource{
-			Id:   item.Id(),
-			Name: item.Name(),
-		})
+func NewServiceResource(item *objects.RawService) *ServiceResource {
+	return &ServiceResource{
+		Id:   item.Id(),
+		Name: item.Name(),
 	}
-
-	return result
 }
 
-func makeServiceDetailResource(item *objects.RawService) ServiceDetailResource {
-	createdAt := ""
-	if item.CreatedAt() != nil {
-		createdAt = item.CreatedAt().UTC().Format(dateTimeLayout)
-	}
-
-	return ServiceDetailResource{
+func NewServiceDetailResource(item *objects.RawService) *ServiceDetailResource {
+	return &ServiceDetailResource{
 		Id:        item.Id(),
 		Name:      item.Name(),
 		UniqueKey: item.UniqueKey(),
 		ApiToken:  item.ApiToken(),
 		Position:  item.Position(),
-		CreatedAt: createdAt,
+		CreatedAt: resource.FormatDateTime(item.CreatedAt()),
 	}
 }

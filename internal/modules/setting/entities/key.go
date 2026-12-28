@@ -1,5 +1,7 @@
 package entities
 
+import "fmt"
+
 type SettingKey string
 
 const (
@@ -23,4 +25,15 @@ func ParseSettingKey(raw string) (SettingKey, bool) {
 	default:
 		return "", false
 	}
+}
+
+func (k *SettingKey) UnmarshalText(text []byte) error {
+	parsed, ok := ParseSettingKey(string(text))
+	if !ok {
+		return fmt.Errorf("invalid setting key: %q", string(text))
+	}
+
+	*k = parsed
+
+	return nil
 }

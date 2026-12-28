@@ -1,12 +1,13 @@
 package toolsHttp
 
 import (
-	"net/http"
+	"context"
 
 	"github.com/go-chi/chi/v5"
 
 	"slogger/internal/modules/tools/internal/domain/usecases/findToolLinksByAdminUseCase"
-	"slogger/pkg/foundation/httpserver"
+	"slogger/pkg/foundation/httpserver/resource"
+	"slogger/pkg/foundation/httpserver/router"
 )
 
 type Handler struct {
@@ -20,11 +21,13 @@ func NewHandler(findToolLinks *findToolLinksByAdminUseCase.UseCase) *Handler {
 }
 
 func (h *Handler) Mount(r chi.Router) {
-	r.Get("/tools/links", h.Links)
+	rt := router.New(r)
+
+	rt.Get("/tools/links", router.JSON(h.Links))
 }
 
-func (h *Handler) Links(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Links(_ context.Context, _ *router.EmptyRequest) (*resource.Collection[*ToolLinkResource], error) {
 	links := h.findToolLinksByAdminUseCase.Handle()
 
-	httpserver.WriteData(w, http.StatusOK, makeToolLinkResources(links))
+	return resource.Map(links, NewToolLinkResource), nil
 }

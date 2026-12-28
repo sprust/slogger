@@ -127,16 +127,129 @@ internal/modules/<module>/
 flowchart LR
     req["HTTP Request"] <--> mw["Global MW: Recoverer -> AccessLog -> CORS"]
     mw <--> auth["Auth MW (для защищённых групп)"]
-    auth <--> handler["{mod}/infra/http Handler"]
-    handler <-->|"DecodeAndValidate / resources / ErrorMapper"| uc["{mod}/internal/domain/usecases"]
+    auth <--> rt["router.Route / router.New (chi + DecodeRequest)"]
+    rt <-->|"ctx, *Req / Res, error"| handler["{mod}/infra/http Handler"]
+    handler <--> uc["{mod}/internal/domain/usecases"]
     uc <--> act["{mod}/internal/domain/actions"]
     act <--> repo["{mod}/internal/repository"]
     repo <--> db["internal/platform/*"]
 ```
 
-- Запросы декодируются через `httpserver.DecodeAndValidate` (единый `422` в формате `{"message", "errors"}`).
-- Успешные ответы отдаются через `httpserver.WriteData` (`{"data": ...}`) или `httpserver.WriteEmpty`.
-- Ошибки маппятся через `httpserver.WriteMappedError(w, err, mapError)`: ожидаемые доменные ошибки получают свой статус (`401`/`404`/`422`), все остальные логируются и возвращают безопасный `500`.
+#### Структура HTTP-фундамента (`pkg/foundation/httpserver/*`)
+
+HTTP-фундамент разделён на 3 сфокусированных пакета со строгими зависимостями:
+
+```mermaid
+flowchart LR
+    router["pkg/foundation/httpserver/router (chi + validator/v10)"] --> httpserver["pkg/foundation/httpserver (net/http)"]
+    router --> resource["pkg/foundation/httpserver/resource (stdlib only)"]
+    httpserver --> resource
+```
+
+| Пакет | Назначение | Зависимости |
+|---|---|---|
+| `pkg/foundation/httpserver` | Сервер (`Server`, `New`, `Run`), глобальные MW (`Recoverer`, `AccessLog`, `CORS`), `Responder` (`OK`, `Created`, `Data`, `Empty`, `NoContent`, `Write`), `HandlerFunc`/`Handle`, ошибки (`HTTPError`, `ErrorResponse`, `ErrorMapper`, `SetGlobalErrorMappers`, `WriteMappedError`) | Только stdlib + `resource` (без `chi`/`validator`) |
+| `pkg/foundation/httpserver/resource` | Контракт JSON-ресурсов: `Resource`, `Base`, `Collection[R]`, `NewCollection`, `Map`, `MapIfNotNil`, форматтеры дат (`FormatDateTime`, `FormatNullableDateTime`, `FormatDateTimeMicro`) | Только stdlib |
+| `pkg/foundation/httpserver/router` | Роутер поверх `chi` (`Router`, `New`, `Route` с `Get`/`Post`/`Put`/`Patch`/`Delete`), `EmptyRequest`, `DecodeRequest` (`path` + `json` + `validator/v10`) и 2 адаптера: `router.JSON` и `router.Response` | `chi/v5`, `validator/v10`, `httpserver`, `resource` |
+
+#### Контракт запросов (`infra/http/requests.go`)
+
+- Вход ручки описывается структурой, которая объединяет URL-параметры (`path:"<name>" json:"-"`) и поля JSON-тела (`json:"..." validate:"..."`).
+- Для ручек без параметров используется `router.EmptyRequest` (тело не читается, валидатор не запускается).
+- Порядок декодирования в `router.DecodeRequest`:
+  1. JSON-тело (только если у структуры есть экспортируемые JSON-поля; ограничено `MaxBodyBytes = 1 MiB` → `413`; невалидный JSON → `422`).
+  2. `path:"<name>"` из `chi.URLParam` (выполняется **после** JSON, поэтому тело не может перезаписать URL-параметр). Поддерживаются `encoding.TextUnmarshaler` (для enum-типов), `string`, `int`, `int64`. Невалидный `path`-параметр всегда возвращает `404 Not Found`.
+  3. Валидация через `validator/v10` (ошибки возвращаются как `422` в формате `{"message": "...", "errors": {"field": ["..."]}}`).
+
+```go
+type entityIdRequest struct {
+	Id int `path:"id" json:"-"`
+}
+
+type updateEntityRequest struct {
+	Id      int    `path:"id" json:"-"`
+	Name    string `json:"name" validate:"required,min=1,max=255"`
+	Enabled *bool  `json:"enabled" validate:"required"`
+}
+```
+
+Для URL-ограничений в `Mount` используются хелперы `internal/modules/common/infra/http/urlHttpHelper`:
+- `urlHttpHelper.IntPath("id")` → `/{id:[1-9][0-9]*}`;
+- `urlHttpHelper.EnumPath("key", allKeys)` → `/{key:val1|val2}`.
+
+#### Контракт ресурсов (`infra/http/resources.go`)
+
+- Каждый JSON-ресурс — экспортируемая структура со встроенным `resource.Base` и экспортируемыми полями с `json`-тегами.
+- `resource.Base` реализует `resource.Resource` на pointer receiver `(*Base) isHTTPResource()` — это на уровне компилятора запрещает передавать ресурсы по значению и не даёт случайно сериализовать доменные DTO (`objects.*`, `entities.*`) или модели БД.
+- Конструктор всегда имеет вид `New<Entity>Resource(item *objects.Raw<Entity>) *<Entity>Resource`.
+- Коллекции маппятся через `resource.Map(items, New<Entity>Resource)` → `*resource.Collection[*<Entity>Resource]` (гарантирует JSON `[]`, а не `null`, как в корне `{"data": []}`, так и во вложенных полях).
+- Опциональные вложенные ресурсы маппятся через `resource.MapIfNotNil(item, New<Sub>Resource)`.
+- Даты форматируются через `resource.FormatDateTime` (`2006-01-02 15:04:05` UTC), `resource.FormatNullableDateTime` (`*string`) и `resource.FormatDateTimeMicro`.
+
+```go
+type EntityResource struct {
+	resource.Base
+
+	Id        int     `json:"id"`
+	Name      string  `json:"name"`
+	UpdatedAt *string `json:"updated_at"`
+}
+
+func NewEntityResource(item *objects.RawEntity) *EntityResource {
+	return &EntityResource{
+		Id:        item.Id(),
+		Name:      item.Name(),
+		UpdatedAt: resource.FormatNullableDateTime(item.UpdatedAt()),
+	}
+}
+```
+
+#### Контракт хендлеров и маршрутизации (`infra/http/handler.go`)
+
+- Все методы хендлера имеют единую сигнатуру `func (h *Handler) Action(ctx context.Context, req *Req) (Res, error)` — без `http.ResponseWriter` и `*http.Request` (легко тестируются напрямую).
+- Маршруты монтируются через `router.Route(r, "/prefix", mapError, func(r *router.Router) { ... })` или `router.New(r, mapError)` (для роутов без общего префикса).
+- Для всех эндпоинтов достаточно **2 адаптеров**:
+  - `router.JSON(fn)` — принимает `(ctx, *Req) (R, error)`: непустой ресурс отдаёт `200 {"data": ...}`, а `nil, nil` — пустой `200`.
+  - `router.Response(fn)` — принимает `(ctx, *Req) (httpserver.Responder, error)`: для нестандартных статусов (`httpserver.NoContent()`, `httpserver.Created(...)`), чанкового стриминга и скачивания файлов (кастомный тип с методом `WriteHTTP(w, r)`); при `nil, nil` отдаёт пустой `200`.
+
+```go
+func (h *Handler) Mount(r chi.Router) {
+	idPath := urlHttpHelper.IntPath("id")
+
+	router.Route(r, "/entities", mapError, func(r *router.Router) {
+		r.Get("/", router.JSON(h.Index))
+		r.Get(idPath, router.JSON(h.Show))
+		r.Patch(idPath, router.JSON(h.Update))
+		r.Delete(idPath, router.JSON(h.Delete))
+		r.Post("/custom", router.Response(h.Custom))
+	})
+}
+
+func (h *Handler) Index(ctx context.Context, _ *router.EmptyRequest) (*resource.Collection[*EntityResource], error) {
+	items, err := h.findEntitiesUseCase.Handle(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return resource.Map(items, NewEntityResource), nil
+}
+
+func (h *Handler) Delete(ctx context.Context, req *entityIdRequest) (resource.Resource, error) {
+	if err := h.deleteEntityUseCase.Handle(ctx, req.Id); err != nil {
+		return nil, err
+	}
+
+	return nil, nil
+}
+```
+
+#### Маппинг ошибок (`infra/http/error_mapper.go`)
+
+Возвращённая из хендлера или `DecodeRequest` ошибка обрабатывается в `httpserver.WriteMappedError` строго в следующем порядке:
+1. Явная `*httpserver.HTTPError` (из `DecodeRequest`, `httpserver.NewValidationError` или `httpserver.NewHTTPError`).
+2. Модульный `mapError` (переводит ожидаемые доменные ошибки в `401`/`404`/`422`).
+3. Глобальные мапперы (`httpserver.SetGlobalErrorMappers`, например `commonHttp.MapError` для `urlHttpHelper.UrlParamError` → `404`).
+4. Fallback: полное логирование через `slog.Error` и безопасный ответ `500 {"message":"Server Error"}`.
 
 ### Консольная команда (`infra/console`)
 
@@ -172,6 +285,7 @@ flowchart LR
 3. **MySQL и soft-delete:** используется `go-jet/jet/v2` без имени схемы (`table.UseSchema("")`). `builderMaker` всегда делегирует финальную сборку в `mysql.ApplyQuery(..., WithDeleted: false)`, который автоматически добавляет `deleted_at IS NULL` для таблиц с этой колонкой. `WithDeleted` запрещён в `Find*Params`. Метод удаления всегда называется `Delete`.
 4. **Ошибки:** модульная ошибка реализует `GetInternalError() error` без `Unwrap()`.
 5. **Конструкторы и DI:** у каждого Action, UseCase, Collector и адаптера есть `New(...)` (для явной сборки и тестов с `env.Mysql()`) и `Get()`/`Init()` (синглтон для продакшен-сборки).
+6. **HTTP-хендлеры и ресурсы:** хендлеры имеют единую сигнатуру `func(ctx context.Context, req *Req) (Res, error)` и монтируются через `router.Route` / `router.New` с адаптерами `router.JSON` (ресурс → `200 {"data": ...}`, `nil, nil` → пустой `200`) и `router.Response` (`httpserver.Responder`). Каждый HTTP-ресурс обязан быть экспортируемой структурой со встроенным `resource.Base` (pointer receiver запрещает передачу по значению и утечку доменных DTO/моделей БД в JSON) и конструктором `New<Name>Resource(...) *<Name>Resource`.
 
 ---
 

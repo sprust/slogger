@@ -1,14 +1,13 @@
 package mcpHttp
 
 import (
-	"time"
-
 	"slogger/internal/modules/mcp/internal/objects"
+	"slogger/pkg/foundation/httpserver/resource"
 )
 
-const dateTimeFormat = "2006-01-02 15:04:05"
+type McpResource struct {
+	resource.Base
 
-type mcpResource struct {
 	Id            int     `json:"id"`
 	Name          string  `json:"name"`
 	Token         string  `json:"token"`
@@ -19,55 +18,29 @@ type mcpResource struct {
 	UpdatedAt     string  `json:"updated_at"`
 }
 
-type mcpSettingsResource struct {
+type McpSettingsResource struct {
+	resource.Base
+
 	ServerName  string `json:"server_name"`
 	EndpointUrl string `json:"endpoint_url"`
 }
 
-func makeMcpResource(item *objects.RawMcp) mcpResource {
-	return mcpResource{
+func NewMcpResource(item *objects.RawMcp) *McpResource {
+	return &McpResource{
 		Id:            item.Id(),
 		Name:          item.Name(),
 		Token:         item.Token(),
 		Enabled:       item.Enabled(),
 		RequestsCount: item.RequestsCount(),
-		LastUsedAt:    formatNullableDateTime(item.LastUsedAt()),
-		CreatedAt:     formatDateTime(item.CreatedAt()),
-		UpdatedAt:     formatDateTime(item.UpdatedAt()),
+		LastUsedAt:    resource.FormatNullableDateTime(item.LastUsedAt()),
+		CreatedAt:     resource.FormatDateTime(item.CreatedAt()),
+		UpdatedAt:     resource.FormatDateTime(item.UpdatedAt()),
 	}
 }
 
-func makeMcpResources(items []*objects.RawMcp) []mcpResource {
-	resources := make([]mcpResource, 0, len(items))
-
-	for _, item := range items {
-		resources = append(resources, makeMcpResource(item))
-	}
-
-	return resources
-}
-
-func makeMcpSettingsResource(settings *objects.McpSettings) mcpSettingsResource {
-	return mcpSettingsResource{
+func NewMcpSettingsResource(settings *objects.McpSettings) *McpSettingsResource {
+	return &McpSettingsResource{
 		ServerName:  settings.ServerName(),
 		EndpointUrl: settings.EndpointUrl(),
 	}
-}
-
-func formatDateTime(value *time.Time) string {
-	if value == nil {
-		return ""
-	}
-
-	return value.UTC().Format(dateTimeFormat)
-}
-
-func formatNullableDateTime(value *time.Time) *string {
-	if value == nil {
-		return nil
-	}
-
-	formatted := value.UTC().Format(dateTimeFormat)
-
-	return &formatted
 }

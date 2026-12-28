@@ -1,6 +1,7 @@
 package authHttp
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -10,6 +11,7 @@ import (
 	"slogger/internal/modules/auth/internal/domain/usecases/meByAdminUseCase"
 	"slogger/internal/modules/auth/internal/parameters"
 	"slogger/pkg/foundation/httpserver"
+	"slogger/pkg/foundation/httpserver/router"
 )
 
 type Handler struct {
@@ -38,60 +40,50 @@ func (h *Handler) Middleware(next http.Handler) http.Handler {
 }
 
 func (h *Handler) MountPublic(r chi.Router) {
-	r.Post("/auth/login", h.Login)
+	rt := router.New(r, mapError)
+
+	rt.Post("/auth/login", router.JSON(h.Login))
 }
 
 func (h *Handler) MountProtected(r chi.Router) {
-	r.Get("/auth/me", h.Me)
-	r.Post("/auth/logout", h.Logout)
+	rt := router.New(r, mapError)
+
+	rt.Get("/auth/me", router.JSON(h.Me))
+	rt.Post("/auth/logout", router.Response(h.Logout))
 }
 
-func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
-	var req loginRequest
-
-	if !httpserver.DecodeAndValidate(w, r, &req) {
-		return
-	}
-
+func (h *Handler) Login(ctx context.Context, req *loginRequest) (*LoggedUserResource, error) {
 	loggedUser, err := h.loginByAdminUseCase.Handle(
-		r.Context(),
+		ctx,
 		parameters.NewLoginParams(req.Email, req.Password),
 	)
-
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeLoggedUserResource(loggedUser))
+	return NewLoggedUserResource(loggedUser), nil
 }
 
-func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Me(ctx context.Context, _ *router.EmptyRequest) (*LoggedUserResource, error) {
 	loggedUser, err := h.meByAdminUseCase.Handle(
-		UserFromContext(r.Context()),
-		TokenFromContext(r.Context()),
+		UserFromContext(ctx),
+		TokenFromContext(ctx),
 	)
-
 	if err != nil {
-		httpserver.WriteMappedError(w, err, mapError)
-
-		return
+		return nil, err
 	}
 
-	httpserver.WriteData(w, http.StatusOK, makeLoggedUserResource(loggedUser))
+	return NewLoggedUserResource(loggedUser), nil
 }
 
-func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
-	token := TokenFromContext(r.Context())
+func (h *Handler) Logout(ctx context.Context, _ *router.EmptyRequest) (httpserver.Responder, error) {
+	token := TokenFromContext(ctx)
 
 	if token != "" {
-		if err := h.logoutByAdminUseCase.Handle(r.Context(), token); err != nil {
-			httpserver.WriteMappedError(w, err, mapError)
-
-			return
+		if err := h.logoutByAdminUseCase.Handle(ctx, token); err != nil {
+			return nil, err
 		}
 	}
 
-	httpserver.WriteEmpty(w, http.StatusNoContent)
+	return httpserver.NoContent(), nil
 }
