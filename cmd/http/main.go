@@ -12,6 +12,7 @@ import (
 	"slogger/internal/config"
 	authHttp "slogger/internal/modules/auth/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
+	settingHttp "slogger/internal/modules/setting/infra/http"
 	toolsHttp "slogger/internal/modules/tools/infra/http"
 	userHttp "slogger/internal/modules/user/infra/http"
 	"slogger/internal/platform/mysql"
@@ -30,6 +31,7 @@ func main() {
 	router := newRouter(
 		authHttp.Init(),
 		serviceHttp.Init(),
+		settingHttp.Init(),
 		toolsHttp.Init(),
 		userHttp.Init(),
 	)
@@ -55,6 +57,7 @@ func main() {
 func newRouter(
 	authHandler *authHttp.Handler,
 	serviceHandler *serviceHttp.Handler,
+	settingHandler *settingHttp.Handler,
 	toolsHandler *toolsHttp.Handler,
 	userHandler *userHttp.Handler,
 ) chi.Router {
@@ -70,6 +73,7 @@ func newRouter(
 			r.Use(authHandler.Middleware)
 			authHandler.MountProtected(r)
 			serviceHandler.Mount(r)
+			settingHandler.Mount(r)
 			toolsHandler.Mount(r)
 			userHandler.Mount(r)
 		})

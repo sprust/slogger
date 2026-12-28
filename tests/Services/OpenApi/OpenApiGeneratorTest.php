@@ -277,16 +277,16 @@ class OpenApiGeneratorTest extends TestCase
         );
 
         self::assertCount(
-            69,
+            67,
             $schema['paths']
         );
 
-        $settingsResponse = $schema['paths']['/admin-api/settings']['get']['responses'][200];
-        $settingsSchema   = $settingsResponse['content']['application/json']['schema'];
+        $watchersResponse = $schema['paths']['/admin-api/watchers']['get']['responses'][200];
+        $watchersSchema   = $watchersResponse['content']['application/json']['schema'];
 
         self::assertSame(
             'array',
-            $settingsSchema['properties']['data']['type']
+            $watchersSchema['properties']['data']['type']
         );
 
         self::assertArrayNotHasKey(

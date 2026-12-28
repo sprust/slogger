@@ -6,6 +6,7 @@ import (
 	"slogger/internal/config/internal/mongodbConfig"
 	"slogger/internal/config/internal/mysqlConfig"
 	"slogger/internal/config/internal/receiverConfig"
+	"slogger/internal/config/internal/settingConfig"
 	"slogger/internal/config/internal/toolsConfig"
 	"sync"
 )
@@ -17,6 +18,7 @@ type Config interface {
 	Receiver() receiverConfig.Config
 	Http() httpConfig.Config
 	Tools() toolsConfig.Config
+	Setting() settingConfig.Config
 	Mongodb() mongodbConfig.Config
 	Mysql() mysqlConfig.Config
 	Clickhouse() clickhouseConfig.Config
@@ -26,6 +28,7 @@ type config struct {
 	receiver   receiverConfig.Config
 	http       httpConfig.Config
 	tools      toolsConfig.Config
+	setting    settingConfig.Config
 	mongodb    mongodbConfig.Config
 	mysql      mysqlConfig.Config
 	clickhouse clickhouseConfig.Config
@@ -37,6 +40,7 @@ func Get() Config {
 			receiver:   receiverConfig.Get(),
 			http:       httpConfig.Get(),
 			tools:      toolsConfig.Get(),
+			setting:    settingConfig.Get(),
 			mongodb:    mongodbConfig.Get(),
 			mysql:      mysqlConfig.Get(),
 			clickhouse: clickhouseConfig.Get(),
@@ -56,6 +60,10 @@ func (c *config) Http() httpConfig.Config {
 
 func (c *config) Tools() toolsConfig.Config {
 	return c.tools
+}
+
+func (c *config) Setting() settingConfig.Config {
+	return c.setting
 }
 
 func (c *config) Mysql() mysqlConfig.Config {

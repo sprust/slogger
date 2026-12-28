@@ -122,6 +122,48 @@ export namespace GoAdminApi {
         };
     }
 
+    export namespace SettingsList {
+        export type RequestParams = {};
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: {
+                key: string;
+                env_name: string;
+                description: string;
+                value: number;
+                default_value: number;
+                min: number;
+                max: number;
+                is_overridden: boolean;
+                updated_at: string | null;
+            }[];
+        };
+    }
+
+    export namespace SettingsPartialUpdate {
+        export type RequestParams = {
+            key: string;
+        };
+        export type RequestQuery = {};
+        export type RequestBody = {
+            value: number;
+        };
+        export type RequestHeaders = {};
+        export type ResponseBody = any;
+    }
+
+    export namespace SettingsDelete {
+        export type RequestParams = {
+            key: string;
+        };
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = any;
+    }
+
     export namespace ToolsLinksList {
         export type RequestParams = {};
         export type RequestQuery = {};
@@ -286,6 +328,39 @@ export function createGoAdminApi(client: HttpClient<unknown>) {
                 body: data,
                 secure: true,
                 type: ContentType.Json,
+                format: "json",
+                ...params,
+            }),
+
+        settingsList: (params: RequestParams = {}) =>
+            client.request<GoAdminApi.SettingsList.ResponseBody, any>({
+                path: `/admin-api/settings`,
+                method: "GET",
+                secure: true,
+                format: "json",
+                ...params,
+            }),
+
+        settingsPartialUpdate: (
+            key: string,
+            data: GoAdminApi.SettingsPartialUpdate.RequestBody,
+            params: RequestParams = {},
+        ) =>
+            client.request<GoAdminApi.SettingsPartialUpdate.ResponseBody, any>({
+                path: `/admin-api/settings/${key}`,
+                method: "PATCH",
+                body: data,
+                secure: true,
+                type: ContentType.Json,
+                format: "json",
+                ...params,
+            }),
+
+        settingsDelete: (key: string, params: RequestParams = {}) =>
+            client.request<GoAdminApi.SettingsDelete.ResponseBody, any>({
+                path: `/admin-api/settings/${key}`,
+                method: "DELETE",
+                secure: true,
                 format: "json",
                 ...params,
             }),

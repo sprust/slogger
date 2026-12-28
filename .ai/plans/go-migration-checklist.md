@@ -43,10 +43,10 @@
 - [x] **`Tools`**:
   - [x] `internal/modules/tools` (`infra/http` → `GET /admin-api/tools/links`, env-конфиг ссылок).
   - [x] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционный тест, удаление PHP-модуля `Tools`.
-- [ ] **`Setting`**:
-  - [ ] `internal/modules/setting`: MySQL-репозитории по таблице `settings` (`RawSettingRepository` + `SettingRepository`), реестр ключей/описаний/env-дефолтов, публичный фасад для чтения настроек другими Go-модулями.
-  - [ ] `setting/infra/http`: `GET /admin-api/settings`, `PATCH /admin-api/settings/{key}`, `DELETE /admin-api/settings/{key}`.
-  - [ ] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционные тесты, удаление PHP HTTP `Setting`.
+- [x] **`Setting`**:
+  - [x] `internal/modules/setting`: MySQL-репозитории по таблице `settings` (`RawSettingRepository` + `SettingRepository`), реестр ключей/описаний/env-дефолтов, публичный фасад для чтения настроек другими Go-модулями.
+  - [x] `setting/infra/http`: `GET /admin-api/settings`, `PATCH /admin-api/settings/{key}`, `DELETE /admin-api/settings/{key}`.
+  - [x] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционные тесты, удаление PHP HTTP `Setting`.
 - [ ] **`Mcp` (админка `/admin-api/mcps`)**:
   - [ ] `internal/modules/mcp`: MySQL-репозитории по таблице `mcps`, `Create`/`Update`/`Delete`/`RegenerateToken`/чтение настроек.
   - [ ] `mcp/infra/http`: `GET/POST /admin-api/mcps`, `GET /admin-api/mcps/settings`, `GET/PATCH/DELETE /admin-api/mcps/{id}`, `PATCH /admin-api/mcps/{id}/token`.

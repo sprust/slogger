@@ -12,8 +12,6 @@ use App\Modules\Notification\Infrastructure\Http\Controllers\NotificationChannel
 use App\Modules\Notification\Infrastructure\Http\Controllers\SlackChannelController;
 use App\Modules\Notification\Infrastructure\Http\Controllers\TelegramChannelController;
 use App\Modules\Notification\Infrastructure\Http\Controllers\WebhookChannelController;
-use App\Modules\Setting\Enums\SettingKeyEnum;
-use App\Modules\Setting\Infrastructure\Http\Controllers\SettingController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceAdminStoreController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceContentController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceController;
@@ -58,32 +56,6 @@ Route::prefix('/dashboard')
                 [TraceMetricController::class, 'index']
             )
                 ->name('trace-metrics');
-        }
-    );
-
-Route::prefix('/settings')
-    ->as('settings.')
-    ->group(
-        function () {
-            $keys = array_column(SettingKeyEnum::cases(), 'value');
-
-            Route::get(
-                '',
-                [SettingController::class, 'index']
-            )
-                ->name('index');
-            Route::patch(
-                '/{key}',
-                [SettingController::class, 'update']
-            )
-                ->whereIn('key', $keys)
-                ->name('update');
-            Route::delete(
-                '/{key}',
-                [SettingController::class, 'reset']
-            )
-                ->whereIn('key', $keys)
-                ->name('reset');
         }
     );
 

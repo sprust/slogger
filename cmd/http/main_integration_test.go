@@ -18,6 +18,9 @@ import (
 
 	authHttp "slogger/internal/modules/auth/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
+	"slogger/internal/modules/setting"
+	settingEntities "slogger/internal/modules/setting/entities"
+	settingHttp "slogger/internal/modules/setting/infra/http"
 	toolsHttp "slogger/internal/modules/tools/infra/http"
 	userHttp "slogger/internal/modules/user/infra/http"
 	userTestFactory "slogger/internal/modules/user/testfactory"
@@ -36,6 +39,7 @@ func newTestRouter(t *testing.T) (*testkit.Env, http.Handler, string) {
 	router := newRouter(
 		authHttp.NewWithConnection(env.Mysql()),
 		serviceHttp.NewWithConnection(env.Mysql()),
+		settingHttp.NewWithConnection(env.Mysql(), 72, 14),
 		toolsHttp.New(os.Getenv("RABBITMQ_ADMIN_URL")),
 		userHttp.NewWithConnection(env.Mysql()),
 	)
@@ -483,4 +487,111 @@ func TestToolsAdminHttp(t *testing.T) {
 	require.Len(t, resp.Data, 1)
 	assert.Equal(t, "RabbitMQ", resp.Data[0].Name)
 	assert.Equal(t, "http://localhost:25672", resp.Data[0].Url)
+}
+
+func TestSettingAdminHttp(t *testing.T) {
+	env, router, token := newTestRouter(t)
+	clearSettingsTable(t, env.Mysql())
+
+	t.Run("unauthenticated setting requests return 401", func(t *testing.T) {
+		assert.Equal(t, http.StatusUnauthorized, doRequest(router, http.MethodGet, "/admin-api/settings", "", "").Code)
+		assert.Equal(t, http.StatusUnauthorized, doRequest(router, http.MethodPatch, "/admin-api/settings/traces_lifetime_hours", "", `{"value":24}`).Code)
+		assert.Equal(t, http.StatusUnauthorized, doRequest(router, http.MethodDelete, "/admin-api/settings/traces_lifetime_hours", "", "").Code)
+	})
+
+	t.Run("unknown key returns 404", func(t *testing.T) {
+		assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodPatch, "/admin-api/settings/app_key", token, `{"value":1}`).Code)
+		assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodDelete, "/admin-api/settings/app_key", token, "").Code)
+	})
+
+	t.Run("out-of-range and invalid values return 422", func(t *testing.T) {
+		for _, body := range []string{
+			`{"value":0}`,
+			`{"value":8761}`,
+			`{"value":"many"}`,
+			`{}`,
+		} {
+			rec := doRequest(router, http.MethodPatch, "/admin-api/settings/traces_lifetime_hours", token, body)
+			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "body=%s", body)
+		}
+	})
+
+	// Update traces_lifetime_hours and verify list + public facade.
+	updateRec := doRequest(router, http.MethodPatch, "/admin-api/settings/traces_lifetime_hours", token, `{"value":24}`)
+	require.Equal(t, http.StatusOK, updateRec.Code, updateRec.Body.String())
+	assert.Empty(t, updateRec.Body.String())
+
+	listRec := doRequest(router, http.MethodGet, "/admin-api/settings", token, "")
+	require.Equal(t, http.StatusOK, listRec.Code)
+
+	var listResp struct {
+		Data []struct {
+			Key          string  `json:"key"`
+			EnvName      string  `json:"env_name"`
+			Value        int     `json:"value"`
+			DefaultValue int     `json:"default_value"`
+			Min          int     `json:"min"`
+			Max          int     `json:"max"`
+			IsOverridden bool    `json:"is_overridden"`
+			UpdatedAt    *string `json:"updated_at"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Data, 2)
+
+	assert.Equal(t, "traces_lifetime_hours", listResp.Data[0].Key)
+	assert.Equal(t, "TRACES_LIFETIME_HOURS", listResp.Data[0].EnvName)
+	assert.Equal(t, 24, listResp.Data[0].Value)
+	assert.Equal(t, 72, listResp.Data[0].DefaultValue)
+	assert.True(t, listResp.Data[0].IsOverridden)
+	require.NotNil(t, listResp.Data[0].UpdatedAt)
+	_, err := time.Parse("2006-01-02 15:04:05", *listResp.Data[0].UpdatedAt)
+	require.NoError(t, err)
+
+	assert.Equal(t, "logs_nginx_keep_days", listResp.Data[1].Key)
+	assert.Equal(t, 14, listResp.Data[1].Value)
+	assert.Equal(t, 14, listResp.Data[1].DefaultValue)
+	assert.False(t, listResp.Data[1].IsOverridden)
+	assert.Nil(t, listResp.Data[1].UpdatedAt)
+
+	// Verify public setting facade reads overridden and default values.
+	settingModule := setting.NewWithConnection(env.Mysql(), 72, 14)
+	val, err := settingModule.FindValue(context.Background(), settingEntities.SettingKeyTracesLifetimeHours)
+	require.NoError(t, err)
+	assert.Equal(t, 24, val)
+
+	// Out-of-range stored value in DB falls back to default with is_overridden=false.
+	db, err := env.Mysql().DB(context.Background())
+	require.NoError(t, err)
+	_, err = db.ExecContext(
+		context.Background(),
+		"INSERT INTO settings (`key`, `value`, created_at, updated_at) VALUES ('logs_nginx_keep_days', '3651', UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+	)
+	require.NoError(t, err)
+
+	fallbackList := doRequest(router, http.MethodGet, "/admin-api/settings", token, "")
+	require.Equal(t, http.StatusOK, fallbackList.Code)
+	require.NoError(t, json.Unmarshal(fallbackList.Body.Bytes(), &listResp))
+	assert.Equal(t, 14, listResp.Data[1].Value)
+	assert.False(t, listResp.Data[1].IsOverridden)
+	assert.Nil(t, listResp.Data[1].UpdatedAt)
+
+	// Reset restores default value.
+	resetRec := doRequest(router, http.MethodDelete, "/admin-api/settings/traces_lifetime_hours", token, "")
+	require.Equal(t, http.StatusOK, resetRec.Code)
+	assert.Empty(t, resetRec.Body.String())
+
+	afterResetVal, err := settingModule.FindValue(context.Background(), settingEntities.SettingKeyTracesLifetimeHours)
+	require.NoError(t, err)
+	assert.Equal(t, 72, afterResetVal)
+}
+
+func clearSettingsTable(t *testing.T, conn *mysql.Connection) {
+	t.Helper()
+
+	db, err := conn.DB(context.Background())
+	require.NoError(t, err)
+
+	_, err = table.Settings.DELETE().WHERE(table.Settings.ID.GT_EQ(table.Settings.ID)).ExecContext(context.Background(), db)
+	require.NoError(t, err)
 }
