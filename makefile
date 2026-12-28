@@ -10,6 +10,7 @@ RECEIVER_SERVICE="receiver"
 RECEIVER_CLI="docker-compose exec $(RECEIVER_SERVICE) "
 
 GO_HTTP_SERVICE="go-http"
+GO_CRON_SERVICE="go-cron"
 
 FRONTEND_SERVICE="frontend"
 FRONTEND_CLI="docker-compose run --rm $(FRONTEND_SERVICE) "
@@ -34,7 +35,7 @@ setup:
 	docker-compose stop
 	docker-compose down
 	make build
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build go-cron-build
 	make ws-keys-init
 	make up
 	make composer c=install
@@ -264,8 +265,8 @@ receiver-monitor:
 	make art c=receiver:monitor
 
 receiver-build:
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build
-	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE)
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build go-cron-build
+	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE) $(GO_CRON_SERVICE)
 
 # sconcur/sconcur is not required directly: sconcur/laravel pins it to an exact
 # version, because the .so and the PHP side cross a protocol boundary that changes

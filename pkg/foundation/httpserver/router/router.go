@@ -6,6 +6,21 @@ import (
 	"slogger/pkg/foundation/httpserver"
 )
 
+// Module is implemented by each business module's infra/http adapter.
+type Module interface {
+	Mount(r chi.Router)
+}
+
+func MountModules(r chi.Router, modules ...Module) {
+	for _, module := range modules {
+		if module == nil {
+			continue
+		}
+
+		module.Mount(r)
+	}
+}
+
 type Router struct {
 	chi     chi.Router
 	mappers []httpserver.ErrorMapper

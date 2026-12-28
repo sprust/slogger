@@ -18,18 +18,20 @@ flowchart LR
     daemon["cmd/receiver (TCP / фоновые задачи)"] -->|"только init.go"| facade["modules/{mod}"]
     http["cmd/http (HTTP API)"] -->|"infra/http"| infraHttp["modules/{mod}/infra/http"]
     cli["cmd/console (CLI)"] -->|"infra/console"| infraCli["modules/{mod}/infra/console"]
-    future["cmd/worker, cmd/cron (будущие)"] -->|"infra/jobs, infra/listeners"| infraAsync["modules/{mod}/infra/{jobs,listeners}"]
+    cron["cmd/cron (планировщик)"] -->|"infra/cron"| infraCron["modules/{mod}/infra/cron"]
+    future["cmd/worker (будущий)"] -->|"infra/jobs, infra/listeners"| infraAsync["modules/{mod}/infra/{jobs,listeners}"]
 
     facade --> domain["modules/{mod}/internal/domain"]
     infraHttp --> domain
     infraCli --> domain
+    infraCron --> domain
     infraAsync --> domain
     domain --> platform["internal/platform/{mysql,mongodb,clickhouse}"]
 ```
 
 Правило изоляции бинарников:
-- корень модуля `<mod>/init.go` **никогда** не импортирует транспортные пакеты (`chi`, `validator`, `httpserver`, `cobra`, `term` и т.д.);
-- бинарник `cmd/<binary>` подключает только свой транспорт (`cmd/http` → `infra/http`, `cmd/console` → `infra/console`, `cmd/receiver` → только `init.go`).
+- корень модуля `<mod>/init.go` **никогда** не импортирует транспортные пакеты (`chi`, `validator`, `httpserver`, `cobra`, `term`, `cron` и т.д.);
+- бинарник `cmd/<binary>` подключает только свой транспорт (`cmd/http` → `infra/http`, `cmd/console` → `infra/console`, `cmd/cron` → `infra/cron`, `cmd/receiver` → только `init.go`).
 
 ---
 
@@ -90,9 +92,12 @@ internal/modules/<module>/
 │   │   ├── requests.go          # Структуры запросов с тегами validator/v10
 │   │   ├── resources.go         # JSON-ресурсы ответа
 │   │   └── error_mapper.go      # Перевод доменных ошибок в HTTP-статусы
-│   └── console/
-│       ├── init.go              # Init() / NewWithConnection(conn) -> *Commands, Register(root)
-│       └── <command>.go         # Одна команда = один файл (флаги + интерактивный fallback)
+│   ├── console/
+│   │   ├── init.go              # Init() / NewWithConnection(conn) -> *Commands, Register(root)
+│   │   └── <command>.go         # Одна команда = один файл (флаги + интерактивный fallback)
+│   └── cron/
+│       ├── init.go              # Init() / NewWithConnection(conn) -> *Schedules, Tasks() []*cron.Task
+│       └── <task>.go            # Одна периодическая задача = один файл
 └── internal/                    # Приватная часть модуля (изолирована компилятором Go)
     ├── deps/
     │   └── deps.go              # Get() / New(conn) — сборка репозиториев и коллекторов модуля
@@ -207,6 +212,7 @@ func NewEntityResource(item *objects.RawEntity) *EntityResource {
 #### Контракт хендлеров и маршрутизации (`infra/http/handler.go`)
 
 - Все методы хендлера имеют единую сигнатуру `func (h *Handler) Action(ctx context.Context, req *Req) (Res, error)` — без `http.ResponseWriter` и `*http.Request` (легко тестируются напрямую).
+- Каждый HTTP-адаптер реализует `router.Module` (`Mount(r chi.Router)`) и подключается в `cmd/http/main.go` одной строкой через `router.MountModules(r, modules...)`.
 - Маршруты монтируются через `router.Route(r, "/prefix", mapError, func(r *router.Router) { ... })` или `router.New(r, mapError)` (для роутов без общего префикса).
 - Для всех эндпоинтов достаточно **2 адаптеров**:
   - `router.JSON(fn)` — принимает `(ctx, *Req) (R, error)`: непустой ресурс отдаёт `200 {"data": ...}`, а `nil, nil` — пустой `200`.
@@ -261,9 +267,23 @@ flowchart LR
     uc <--> repo["Repository"]
 ```
 
+- Каждый CLI-адаптер реализует `console.Module` (`Register(root *cobra.Command)`) и подключается в `cmd/console/main.go` одной строкой через `console.RegisterModules(root, modules...)`.
 - Имена команд используют двоеточие (`<domain>:<action>`).
 - Интерактивные команды принимают значения через флаги и переходят к `console.Prompt` / `console.PromptSecret`, только если флаг не задан.
 - Команды возвращают `error` из `RunE`; закрытие пулов БД и `os.Exit(1)` выполняются только в `cmd/console/main.go`.
+
+### Планировщик (`infra/cron`)
+
+```mermaid
+flowchart LR
+    cron["cmd/cron (pkg/foundation/cron + app.Run)"] <-->|"cron.Module: Tasks() []*cron.Task"| adapter["{mod}/infra/cron"]
+    adapter <--> domain["UseCase / Action"]
+    domain <--> repo["Repository"]
+```
+
+- `pkg/foundation/cron` оборачивает `robfig/cron/v3` в UTC, перехватывает паники, логирует длительность/ошибки, поддерживает `cron.WithoutOverlapping()`, константы расписаний (`cron.EveryMinute`, `cron.EveryFiveMinutes`, `cron.Hourly`, `cron.Daily`) и мягкую остановку по отмене `ctx` внутри `app.App.Run`.
+- Каждый модуль реализует `cron.Module` (`Tasks() []*cron.Task`) в `infra/cron/init.go` (`Init()`, `NewWithConnection(conn)`) и выносит обработчики в отдельные файлы `infra/cron/<task>.go`.
+- Бинарник `cmd/cron/main.go` подключает модули одной строкой через `scheduler.Register(modules...)`, запускает `scheduler.Run(ctx)` и закрывает пулы БД при выходе.
 
 ### Межмодульный вызов
 
@@ -298,9 +318,10 @@ flowchart LR
 5. **Транспорт:**
    - HTTP: добавить `infra/http/{init,handler,requests,resources,error_mapper}.go`, смонтировать в `cmd/http/main.go`, перевести маршрут в `docker/nginx/templates/default.conf.template` (и при миграции с PHP — убрать старые роуты и перегенерировать OpenAPI).
    - CLI: добавить `infra/console/{init,<command>}.go` и зарегистрировать в `cmd/console/main.go`.
+   - Cron: добавить `infra/cron/init.go` и зарегистрировать в `cmd/cron/main.go`.
 6. **Тесты:** добавить фабрики (`internal/testfactory/` или `testfactory/`), unit-тесты и интеграционные тесты (`//go:build integration`) с `internal/testkit` и `NewWithConnection(env.Mysql())`.
 7. **Верификация:**
    - `make -f go.mk go-fmt` и проверка чистоты `gofmt -l cmd internal pkg`;
    - `make -f go.mk go-check` (`go vet` + unit-тесты) и `make -f go.mk go-test-integration` (предварительно `make test-prepare` в корне);
    - проверка изоляции бинарников через `go list -deps ./cmd/<binary>`;
-   - сборка всех затронутых бинарников (`make -f go.mk go-build go-http-build go-console-build go-stats-build`).
+   - сборка всех затронутых бинарников (`make -f go.mk go-build go-http-build go-console-build go-cron-build go-stats-build`).

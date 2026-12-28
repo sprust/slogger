@@ -8,7 +8,6 @@ use App\Modules\User\Infrastructure\Exceptions\UserExceptionManager;
 use App\Modules\Common\Infrastructure\Providers\BaseServiceProvider;
 use App\Modules\User\Domain\Actions\CreateUserAction;
 use App\Modules\User\Domain\Actions\CreateUserTokenAction;
-use App\Modules\User\Domain\Actions\DeleteExpiredUserTokensAction;
 use App\Modules\User\Domain\Actions\DeleteUserTokenAction;
 use App\Modules\User\Domain\Actions\FindUserByEmailAction;
 use App\Modules\User\Domain\Actions\FindUserAction;
@@ -17,7 +16,6 @@ use App\Modules\User\Domain\Actions\FindUsersAction;
 use App\Modules\User\Domain\Actions\TouchUserTokenAction;
 use App\Modules\User\Domain\Actions\UpdateUserAction;
 use App\Modules\User\Domain\Services\UserTokenLifetimeService;
-use App\Modules\User\Infrastructure\Commands\DeleteExpiredUserTokensCommand;
 use App\Modules\User\Repositories\UserRepository;
 use App\Modules\User\Repositories\UserTokenRepository;
 use Illuminate\Console\Scheduling\Schedule;
@@ -26,18 +24,11 @@ class UserServiceProvider extends BaseServiceProvider
 {
     public static function setSchedule(Schedule $schedule): void
     {
-        $schedule
-            ->command(
-                command: DeleteExpiredUserTokensCommand::class,
-            )
-            ->daily();
     }
 
     protected function getCommands(): array
     {
-        return [
-            DeleteExpiredUserTokensCommand::class,
-        ];
+        return [];
     }
 
     protected function getContracts(): array
@@ -51,7 +42,6 @@ class UserServiceProvider extends BaseServiceProvider
             // actions
             CreateUserAction::class,
             CreateUserTokenAction::class,
-            DeleteExpiredUserTokensAction::class,
             DeleteUserTokenAction::class,
             FindUserByEmailAction::class,
             FindUserAction::class,

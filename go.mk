@@ -42,6 +42,16 @@ go-console-build:
 go-console-bin-start:
 	./bin/console ${c}
 
+go-cron-run:
+	go run ./cmd/cron/main.go ${c}
+
+go-cron-build:
+	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/cron ./cmd/cron/main.go \
+		&& chmod +x ./bin/cron
+
+go-cron-bin-start:
+	./bin/cron ${c}
+
 go-jet-gen:
 	go run ./cmd/jetgen/main.go
 

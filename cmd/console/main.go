@@ -15,6 +15,7 @@ import (
 	serviceConsole "slogger/internal/modules/service/infra/console"
 	userConsole "slogger/internal/modules/user/infra/console"
 	"slogger/internal/platform/mysql"
+	"slogger/pkg/foundation/console"
 )
 
 func main() {
@@ -44,10 +45,7 @@ func main() {
 	}
 }
 
-func newRootCommand(
-	serviceCommands *serviceConsole.Commands,
-	userCommands *userConsole.Commands,
-) *cobra.Command {
+func newRootCommand(modules ...console.Module) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "console",
 		Short:         "SLogger console commands",
@@ -55,8 +53,7 @@ func newRootCommand(
 		SilenceErrors: true,
 	}
 
-	serviceCommands.Register(root)
-	userCommands.Register(root)
+	console.RegisterModules(root, modules...)
 
 	return root
 }

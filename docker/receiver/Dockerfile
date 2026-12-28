@@ -21,6 +21,7 @@ RUN make -f go.mk go-build
 RUN make -f go.mk go-stats-build
 RUN make -f go.mk go-http-build
 RUN make -f go.mk go-console-build
+RUN make -f go.mk go-cron-build
 
 # Container user & group
 ARG USER_ID

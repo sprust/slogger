@@ -74,13 +74,6 @@ class UserTokenRepository
             ->delete() > 0;
     }
 
-    public function deleteExpired(Carbon $now): int
-    {
-        return UserToken::query()
-            ->where('expires_at', '<=', $now)
-            ->delete();
-    }
-
     private function hash(string $token): string
     {
         return hash('sha256', $token);

@@ -56,9 +56,9 @@
 
 ## Этап 3. Планировщик (`cmd/cron`)
 
-- [ ] Добавить `github.com/robfig/cron/v3` и обёртку `pkg/foundation/cron` (`SkipIfStillRunning`, `Recover`, graceful stop внутри `pkg/foundation/app.App.Run`).
-- [ ] Создать бинарник `cmd/cron/main.go`, добавить `go-cron-build` в `go.mk`, `docker/receiver/Dockerfile`, `makefile` и сервис `go-cron` в `docker-compose.yml`.
-- [ ] Перенести ежедневную очистку просроченных токенов (`user:tokens:clear`, `0 0 * * *`) в `cmd/cron` и удалить `DeleteExpiredUserTokensCommand` + `UserServiceProvider::setSchedule` из PHP.
+- [x] Добавить `github.com/robfig/cron/v3` и обёртку `pkg/foundation/cron` (`WithoutOverlapping`, `recover`, graceful stop внутри `pkg/foundation/app.App.Run`).
+- [x] Создать бинарник `cmd/cron/main.go`, добавить `go-cron-build` в `go.mk`, `docker/receiver/Dockerfile`, `makefile` и сервис `go-cron` в `docker-compose.yml`.
+- [x] Перенести ежедневную очистку просроченных токенов (`user:tokens:clear`, `0 0 * * *`) в `cmd/cron` (`internal/modules/user/infra/cron`) и удалить `DeleteExpiredUserTokensCommand`, `DeleteExpiredUserTokensAction` + `UserServiceProvider::setSchedule` из PHP.
 - [ ] По мере переноса модулей перевести оставшиеся cron-задачи:
   - [ ] `logs:index` (`* * * * *`, withoutOverlapping) — Этап 5.
   - [ ] `logs:clean` (`0 0 * * *`, withoutOverlapping) — Этап 5.

@@ -10,7 +10,6 @@ use App\Modules\Mcp\Infrastructure\Tools\Contracts\McpToolRegistry;
 use App\Modules\Cleaner\Infrastructure\Commands\ClearTracesCommand;
 use App\Modules\Logs\Infrastructure\Commands\CleanLogsCommand;
 use App\Modules\Logs\Infrastructure\Commands\IndexLogsCommand;
-use App\Modules\User\Infrastructure\Commands\DeleteExpiredUserTokensCommand;
 use App\Modules\Cleaner\Infrastructure\Jobs\ClearTracesJob;
 use App\Modules\Common\Domain\Services\DispatcherInterface;
 use App\Modules\Dashboard\Infrastructure\Jobs\RefreshDatabaseStatCacheJob;
@@ -69,7 +68,6 @@ class ModuleDispatchRegistrationTest extends TestCase
                 'traces-clearing:clear' => ClearTracesCommand::class,
                 'logs:index'            => IndexLogsCommand::class,
                 'logs:clean'            => CleanLogsCommand::class,
-                'user:tokens:clear'     => DeleteExpiredUserTokensCommand::class,
             ];
 
             foreach ($commandClasses as $name => $class) {
@@ -183,10 +181,6 @@ class ModuleDispatchRegistrationTest extends TestCase
             RefreshDatabaseStatCacheJob::class => '*/5 * * * *',
         ];
         $expectedCommands = [
-            'user:tokens:clear' => [
-                '0 0 * * *',
-                false,
-            ],
             'logs:index' => [
                 '* * * * *',
                 true,
@@ -200,7 +194,7 @@ class ModuleDispatchRegistrationTest extends TestCase
         $scheduledCommands = [];
 
         self::assertCount(
-            5,
+            4,
             $schedule->events()
         );
 

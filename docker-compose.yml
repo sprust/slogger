@@ -127,6 +127,24 @@ services:
       - "host.docker.internal:host-gateway"
     command: /app/bin/http
 
+  go-cron:
+    container_name: ${DOCKER_CONTAINER_PREFIX:-sl}-go-cron
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: ./docker/receiver/Dockerfile
+      args:
+        - GROUP_ID=${DOCKER_GROUP_ID}
+        - USER_ID=${DOCKER_USER_ID}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      - ./:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: /app/bin/cron
+
   mysql:
     container_name: ${DOCKER_CONTAINER_PREFIX:-sl}-mysql
     restart: unless-stopped

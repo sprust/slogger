@@ -20,6 +20,7 @@ import (
 	"slogger/internal/platform/mysql"
 	"slogger/pkg/foundation/app"
 	"slogger/pkg/foundation/httpserver"
+	"slogger/pkg/foundation/httpserver/router"
 )
 
 func main() {
@@ -30,7 +31,7 @@ func main() {
 
 	application := app.InitApp()
 
-	router := newRouter(
+	httpRouter := newRouter(
 		authHttp.Init(),
 		mcpHttp.Init(),
 		serviceHttp.Init(),
@@ -38,7 +39,7 @@ func main() {
 		toolsHttp.Init(),
 		userHttp.Init(),
 	)
-	server := httpserver.New(":"+config.Get().Http().Port(), router)
+	server := httpserver.New(":"+config.Get().Http().Port(), httpRouter)
 
 	runErr := application.Run(
 		func(ctx context.Context) error {
@@ -59,34 +60,26 @@ func main() {
 
 func newRouter(
 	authHandler *authHttp.Handler,
-	mcpHandler *mcpHttp.Handler,
-	serviceHandler *serviceHttp.Handler,
-	settingHandler *settingHttp.Handler,
-	toolsHandler *toolsHttp.Handler,
-	userHandler *userHttp.Handler,
+	modules ...router.Module,
 ) chi.Router {
 	httpserver.SetGlobalErrorMappers(commonHttp.MapError)
 
-	router := chi.NewRouter()
-	router.Use(httpserver.Recoverer)
-	router.Use(httpserver.AccessLog)
-	router.Use(httpserver.CORS)
-	router.NotFound(commonHttp.NotFoundHandler)
-	router.MethodNotAllowed(commonHttp.MethodNotAllowedHandler)
+	r := chi.NewRouter()
+	r.Use(httpserver.Recoverer)
+	r.Use(httpserver.AccessLog)
+	r.Use(httpserver.CORS)
+	r.NotFound(commonHttp.NotFoundHandler)
+	r.MethodNotAllowed(commonHttp.MethodNotAllowedHandler)
 
-	router.Route("/admin-api", func(r chi.Router) {
+	r.Route("/admin-api", func(r chi.Router) {
 		authHandler.MountPublic(r)
 
 		r.Group(func(r chi.Router) {
 			r.Use(authHandler.Middleware)
 			authHandler.MountProtected(r)
-			mcpHandler.Mount(r)
-			serviceHandler.Mount(r)
-			settingHandler.Mount(r)
-			toolsHandler.Mount(r)
-			userHandler.Mount(r)
+			router.MountModules(r, modules...)
 		})
 	})
 
-	return router
+	return r
 }
