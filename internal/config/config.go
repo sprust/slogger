@@ -3,6 +3,7 @@ package config
 import (
 	"slogger/internal/config/internal/clickhouseConfig"
 	"slogger/internal/config/internal/httpConfig"
+	"slogger/internal/config/internal/mcpConfig"
 	"slogger/internal/config/internal/mongodbConfig"
 	"slogger/internal/config/internal/mysqlConfig"
 	"slogger/internal/config/internal/receiverConfig"
@@ -19,6 +20,7 @@ type Config interface {
 	Http() httpConfig.Config
 	Tools() toolsConfig.Config
 	Setting() settingConfig.Config
+	Mcp() mcpConfig.Config
 	Mongodb() mongodbConfig.Config
 	Mysql() mysqlConfig.Config
 	Clickhouse() clickhouseConfig.Config
@@ -29,6 +31,7 @@ type config struct {
 	http       httpConfig.Config
 	tools      toolsConfig.Config
 	setting    settingConfig.Config
+	mcp        mcpConfig.Config
 	mongodb    mongodbConfig.Config
 	mysql      mysqlConfig.Config
 	clickhouse clickhouseConfig.Config
@@ -41,6 +44,7 @@ func Get() Config {
 			http:       httpConfig.Get(),
 			tools:      toolsConfig.Get(),
 			setting:    settingConfig.Get(),
+			mcp:        mcpConfig.Get(),
 			mongodb:    mongodbConfig.Get(),
 			mysql:      mysqlConfig.Get(),
 			clickhouse: clickhouseConfig.Get(),
@@ -64,6 +68,10 @@ func (c *config) Tools() toolsConfig.Config {
 
 func (c *config) Setting() settingConfig.Config {
 	return c.setting
+}
+
+func (c *config) Mcp() mcpConfig.Config {
+	return c.mcp
 }
 
 func (c *config) Mysql() mysqlConfig.Config {

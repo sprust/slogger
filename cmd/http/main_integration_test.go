@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	authHttp "slogger/internal/modules/auth/infra/http"
+	mcpHttp "slogger/internal/modules/mcp/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
 	"slogger/internal/modules/setting"
 	settingEntities "slogger/internal/modules/setting/entities"
@@ -38,6 +39,7 @@ func newTestRouter(t *testing.T) (*testkit.Env, http.Handler, string) {
 
 	router := newRouter(
 		authHttp.NewWithConnection(env.Mysql()),
+		mcpHttp.NewWithConnection(env.Mysql(), "stand", "https://slogger.stand.example.com/"),
 		serviceHttp.NewWithConnection(env.Mysql()),
 		settingHttp.NewWithConnection(env.Mysql(), 72, 14),
 		toolsHttp.New(os.Getenv("RABBITMQ_ADMIN_URL")),
@@ -594,4 +596,117 @@ func clearSettingsTable(t *testing.T, conn *mysql.Connection) {
 
 	_, err = table.Settings.DELETE().WHERE(table.Settings.ID.GT_EQ(table.Settings.ID)).ExecContext(context.Background(), db)
 	require.NoError(t, err)
+}
+
+func TestMcpAdminHttp(t *testing.T) {
+	env, router, token := newTestRouter(t)
+
+	t.Run("unauthenticated mcp requests return 401", func(t *testing.T) {
+		assert.Equal(t, http.StatusUnauthorized, doRequest(router, http.MethodGet, "/admin-api/mcps", "", "").Code)
+		assert.Equal(t, http.StatusUnauthorized, doRequest(router, http.MethodGet, "/admin-api/mcps/settings", "", "").Code)
+		assert.Equal(t, http.StatusUnauthorized, doRequest(router, http.MethodPost, "/admin-api/mcps", "", `{"name":"ci"}`).Code)
+	})
+
+	t.Run("settings returns server_name and endpoint_url", func(t *testing.T) {
+		rec := doRequest(router, http.MethodGet, "/admin-api/mcps/settings", token, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		var resp struct {
+			Data struct {
+				ServerName  string `json:"server_name"`
+				EndpointUrl string `json:"endpoint_url"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.Equal(t, "stand", resp.Data.ServerName)
+		assert.Equal(t, "https://slogger.stand.example.com/mcp", resp.Data.EndpointUrl)
+	})
+
+	t.Run("invalid server name returns 500 Server Error", func(t *testing.T) {
+		badRouter := newRouter(
+			authHttp.NewWithConnection(env.Mysql()),
+			mcpHttp.NewWithConnection(env.Mysql(), "INVALID_NAME!", "https://slogger.example.com"),
+			serviceHttp.NewWithConnection(env.Mysql()),
+			settingHttp.NewWithConnection(env.Mysql(), 72, 14),
+			toolsHttp.New(os.Getenv("RABBITMQ_ADMIN_URL")),
+			userHttp.NewWithConnection(env.Mysql()),
+		)
+
+		rec := doRequest(badRouter, http.MethodGet, "/admin-api/mcps/settings", token, "")
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.JSONEq(t, `{"message":"Server Error"}`, rec.Body.String())
+	})
+
+	// Create MCP connection.
+	emptyCreate := doRequest(router, http.MethodPost, "/admin-api/mcps", token, `{"name":""}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, emptyCreate.Code)
+
+	createRec := doRequest(router, http.MethodPost, "/admin-api/mcps", token, `{"name":"CI agent"}`)
+	require.Equal(t, http.StatusOK, createRec.Code, createRec.Body.String())
+
+	var created struct {
+		Data struct {
+			Id            int     `json:"id"`
+			Name          string  `json:"name"`
+			Token         string  `json:"token"`
+			Enabled       bool    `json:"enabled"`
+			RequestsCount int64   `json:"requests_count"`
+			LastUsedAt    *string `json:"last_used_at"`
+			CreatedAt     string  `json:"created_at"`
+			UpdatedAt     string  `json:"updated_at"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &created))
+	assert.Positive(t, created.Data.Id)
+	assert.Equal(t, "CI agent", created.Data.Name)
+	assert.Len(t, created.Data.Token, 50)
+	assert.True(t, created.Data.Enabled)
+	assert.Equal(t, int64(0), created.Data.RequestsCount)
+	assert.Nil(t, created.Data.LastUsedAt)
+	_, err := time.Parse("2006-01-02 15:04:05", created.Data.CreatedAt)
+	require.NoError(t, err)
+
+	// Index & Show return created MCP.
+	listRec := doRequest(router, http.MethodGet, "/admin-api/mcps", token, "")
+	require.Equal(t, http.StatusOK, listRec.Code)
+	assert.Contains(t, listRec.Body.String(), created.Data.Token)
+
+	showRec := doRequest(router, http.MethodGet, fmt.Sprintf("/admin-api/mcps/%d", created.Data.Id), token, "")
+	require.Equal(t, http.StatusOK, showRec.Code)
+	assert.Contains(t, showRec.Body.String(), "CI agent")
+
+	// Update disables and renames MCP; missing enabled returns 422.
+	missingEnabled := doRequest(router, http.MethodPatch, fmt.Sprintf("/admin-api/mcps/%d", created.Data.Id), token, `{"name":"Claude Code"}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, missingEnabled.Code)
+
+	updateRec := doRequest(router, http.MethodPatch, fmt.Sprintf("/admin-api/mcps/%d", created.Data.Id), token, `{"name":"Claude Code","enabled":false}`)
+	require.Equal(t, http.StatusOK, updateRec.Code, updateRec.Body.String())
+	assert.Contains(t, updateRec.Body.String(), `"name":"Claude Code"`)
+	assert.Contains(t, updateRec.Body.String(), `"enabled":false`)
+
+	// Regenerate token produces a new 50-char token.
+	regenRec := doRequest(router, http.MethodPatch, fmt.Sprintf("/admin-api/mcps/%d/token", created.Data.Id), token, "")
+	require.Equal(t, http.StatusOK, regenRec.Code, regenRec.Body.String())
+
+	var regenerated struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(regenRec.Body.Bytes(), &regenerated))
+	assert.Len(t, regenerated.Data.Token, 50)
+	assert.NotEqual(t, created.Data.Token, regenerated.Data.Token)
+
+	// Unknown ID returns 404 across show/update/token/delete.
+	assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodGet, "/admin-api/mcps/999999", token, "").Code)
+	assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodPatch, "/admin-api/mcps/999999", token, `{"name":"x","enabled":true}`).Code)
+	assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodPatch, "/admin-api/mcps/999999/token", token, "").Code)
+	assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodDelete, "/admin-api/mcps/999999", token, "").Code)
+
+	// Delete removes MCP and subsequent show returns 404.
+	delRec := doRequest(router, http.MethodDelete, fmt.Sprintf("/admin-api/mcps/%d", created.Data.Id), token, "")
+	require.Equal(t, http.StatusOK, delRec.Code)
+	assert.Empty(t, delRec.Body.String())
+
+	assert.Equal(t, http.StatusNotFound, doRequest(router, http.MethodGet, fmt.Sprintf("/admin-api/mcps/%d", created.Data.Id), token, "").Code)
 }

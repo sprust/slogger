@@ -1,10 +1,10 @@
 import {ApiContainer} from "../../../../utils/apiContainer.ts";
-import {AdminApi} from "../../../../api-schema/admin-api-schema.ts";
+import {GoAdminApi} from "../../../../api-schema/go-admin-api.ts";
 import {defineStore} from "pinia";
 import {currentSession, sessionEnded} from "../../../../store/session.ts";
 import {handleApiRequest} from "../../../../utils/handleApiRequest.ts";
 
-export type Mcp = AdminApi.McpsList.ResponseBody['data'][number];
+export type Mcp = GoAdminApi.McpsList.ResponseBody['data'][number];
 
 interface McpsStoreInterface {
     loading: boolean

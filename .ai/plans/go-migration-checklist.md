@@ -47,10 +47,10 @@
   - [x] `internal/modules/setting`: MySQL-репозитории по таблице `settings` (`RawSettingRepository` + `SettingRepository`), реестр ключей/описаний/env-дефолтов, публичный фасад для чтения настроек другими Go-модулями.
   - [x] `setting/infra/http`: `GET /admin-api/settings`, `PATCH /admin-api/settings/{key}`, `DELETE /admin-api/settings/{key}`.
   - [x] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционные тесты, удаление PHP HTTP `Setting`.
-- [ ] **`Mcp` (админка `/admin-api/mcps`)**:
-  - [ ] `internal/modules/mcp`: MySQL-репозитории по таблице `mcps`, `Create`/`Update`/`Delete`/`RegenerateToken`/чтение настроек.
-  - [ ] `mcp/infra/http`: `GET/POST /admin-api/mcps`, `GET /admin-api/mcps/settings`, `GET/PATCH/DELETE /admin-api/mcps/{id}`, `PATCH /admin-api/mcps/{id}/token`.
-  - [ ] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционные тесты, удаление PHP `McpController` и `McpSettingsController` (сам протокол `/mcp` переносится на Этапе 7).
+- [x] **`Mcp` (админка `/admin-api/mcps`)**:
+  - [x] `internal/modules/mcp`: MySQL-репозитории по таблице `mcps`, `Create`/`Update`/`Delete`/`RegenerateToken`/чтение настроек.
+  - [x] `mcp/infra/http`: `GET/POST /admin-api/mcps`, `GET /admin-api/mcps/settings`, `GET/PATCH/DELETE /admin-api/mcps/{id}`, `PATCH /admin-api/mcps/{id}/token`.
+  - [x] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционные тесты, удаление PHP `McpController` и `McpSettingsController` (сам протокол `/mcp` переносится на Этапе 7).
 
 ---
 

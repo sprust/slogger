@@ -40,6 +40,99 @@ export namespace GoAdminApi {
         export type ResponseBody = void;
     }
 
+    export namespace McpsList {
+        export type RequestParams = {};
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: {
+                id: number;
+                name: string;
+                token: string;
+                enabled: boolean;
+                requests_count: number;
+                last_used_at: string | null;
+                created_at: string;
+                updated_at: string;
+            }[];
+        };
+    }
+
+    export namespace McpsCreate {
+        export type RequestParams = {};
+        export type RequestQuery = {};
+        export type RequestBody = {
+            name: string;
+        };
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: McpsList.ResponseBody['data'][number];
+        };
+    }
+
+    export namespace McpsSettingsList {
+        export type RequestParams = {};
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: {
+                server_name: string;
+                endpoint_url: string;
+            };
+        };
+    }
+
+    export namespace McpsDetail {
+        export type RequestParams = {
+            id: number;
+        };
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: McpsList.ResponseBody['data'][number];
+        };
+    }
+
+    export namespace McpsPartialUpdate {
+        export type RequestParams = {
+            id: number;
+        };
+        export type RequestQuery = {};
+        export type RequestBody = {
+            name: string;
+            enabled: boolean;
+        };
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: McpsList.ResponseBody['data'][number];
+        };
+    }
+
+    export namespace McpsTokenPartialUpdate {
+        export type RequestParams = {
+            id: number;
+        };
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: McpsList.ResponseBody['data'][number];
+        };
+    }
+
+    export namespace McpsDelete {
+        export type RequestParams = {
+            id: number;
+        };
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = any;
+    }
+
     export namespace ServicesList {
         export type RequestParams = {};
         export type RequestQuery = {};
@@ -268,6 +361,80 @@ export function createGoAdminApi(client: HttpClient<unknown>) {
                 path: `/admin-api/auth/logout`,
                 method: "POST",
                 secure: true,
+                ...params,
+            }),
+
+        mcpsList: (params: RequestParams = {}) =>
+            client.request<GoAdminApi.McpsList.ResponseBody, any>({
+                path: `/admin-api/mcps`,
+                method: "GET",
+                secure: true,
+                format: "json",
+                ...params,
+            }),
+
+        mcpsCreate: (
+            data: GoAdminApi.McpsCreate.RequestBody,
+            params: RequestParams = {},
+        ) =>
+            client.request<GoAdminApi.McpsCreate.ResponseBody, any>({
+                path: `/admin-api/mcps`,
+                method: "POST",
+                body: data,
+                secure: true,
+                type: ContentType.Json,
+                format: "json",
+                ...params,
+            }),
+
+        mcpsSettingsList: (params: RequestParams = {}) =>
+            client.request<GoAdminApi.McpsSettingsList.ResponseBody, any>({
+                path: `/admin-api/mcps/settings`,
+                method: "GET",
+                secure: true,
+                format: "json",
+                ...params,
+            }),
+
+        mcpsDetail: (id: number, params: RequestParams = {}) =>
+            client.request<GoAdminApi.McpsDetail.ResponseBody, any>({
+                path: `/admin-api/mcps/${id}`,
+                method: "GET",
+                secure: true,
+                format: "json",
+                ...params,
+            }),
+
+        mcpsPartialUpdate: (
+            id: number,
+            data: GoAdminApi.McpsPartialUpdate.RequestBody,
+            params: RequestParams = {},
+        ) =>
+            client.request<GoAdminApi.McpsPartialUpdate.ResponseBody, any>({
+                path: `/admin-api/mcps/${id}`,
+                method: "PATCH",
+                body: data,
+                secure: true,
+                type: ContentType.Json,
+                format: "json",
+                ...params,
+            }),
+
+        mcpsTokenPartialUpdate: (id: number, params: RequestParams = {}) =>
+            client.request<GoAdminApi.McpsTokenPartialUpdate.ResponseBody, any>({
+                path: `/admin-api/mcps/${id}/token`,
+                method: "PATCH",
+                secure: true,
+                format: "json",
+                ...params,
+            }),
+
+        mcpsDelete: (id: number, params: RequestParams = {}) =>
+            client.request<GoAdminApi.McpsDelete.ResponseBody, any>({
+                path: `/admin-api/mcps/${id}`,
+                method: "DELETE",
+                secure: true,
+                format: "json",
                 ...params,
             }),
 

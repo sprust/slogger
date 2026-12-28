@@ -12,6 +12,7 @@ import (
 	"slogger/internal/config"
 	authHttp "slogger/internal/modules/auth/infra/http"
 	commonHttp "slogger/internal/modules/common/infra/http"
+	mcpHttp "slogger/internal/modules/mcp/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
 	settingHttp "slogger/internal/modules/setting/infra/http"
 	toolsHttp "slogger/internal/modules/tools/infra/http"
@@ -31,6 +32,7 @@ func main() {
 
 	router := newRouter(
 		authHttp.Init(),
+		mcpHttp.Init(),
 		serviceHttp.Init(),
 		settingHttp.Init(),
 		toolsHttp.Init(),
@@ -57,6 +59,7 @@ func main() {
 
 func newRouter(
 	authHandler *authHttp.Handler,
+	mcpHandler *mcpHttp.Handler,
 	serviceHandler *serviceHttp.Handler,
 	settingHandler *settingHttp.Handler,
 	toolsHandler *toolsHttp.Handler,
@@ -77,6 +80,7 @@ func newRouter(
 		r.Group(func(r chi.Router) {
 			r.Use(authHandler.Middleware)
 			authHandler.MountProtected(r)
+			mcpHandler.Mount(r)
 			serviceHandler.Mount(r)
 			settingHandler.Mount(r)
 			toolsHandler.Mount(r)

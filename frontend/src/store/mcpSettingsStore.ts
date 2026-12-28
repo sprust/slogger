@@ -1,9 +1,9 @@
 import {ApiContainer} from "../utils/apiContainer.ts";
-import {AdminApi} from "../api-schema/admin-api-schema.ts";
+import {GoAdminApi} from "../api-schema/go-admin-api.ts";
 import {defineStore} from "pinia";
 import {handleApiRequest} from "../utils/handleApiRequest.ts";
 
-export type McpSettings = AdminApi.McpsSettingsList.ResponseBody['data'];
+export type McpSettings = GoAdminApi.McpsSettingsList.ResponseBody['data'];
 
 interface McpSettingsStoreInterface {
     loaded: boolean
