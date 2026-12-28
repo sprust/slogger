@@ -44,7 +44,7 @@ type Env struct {
 	clickhouseConn *clickhouse.Connection
 }
 
-// New loads servers/receiver/.env.testing, verifies that all storage targets point to
+// New loads .env.testing, verifies that all storage targets point to
 // isolated test services, and registers automatic cleanup for opened connections.
 func New(t *testing.T) *Env {
 	t.Helper()
@@ -73,7 +73,7 @@ func New(t *testing.T) *Env {
 	return env
 }
 
-// LoadTestingEnv overlays servers/receiver/.env.testing onto the process environment so
+// LoadTestingEnv overlays .env.testing onto the process environment so
 // working .env values cannot leak into tests.
 func LoadTestingEnv(t *testing.T) {
 	t.Helper()

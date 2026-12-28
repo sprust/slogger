@@ -1,7 +1,7 @@
-# Чек-лист миграции SLogger на Go (`servers/receiver`)
+# Чек-лист миграции SLogger на Go
 
-Живой трекер переноса бэкенда SLogger с PHP/Laravel/SConcur на Go в `servers/receiver/`.
-Архитектурный шаблон для новых модулей — [`servers/receiver/docs/architecture.md`](../../servers/receiver/docs/architecture.md).
+Живой трекер переноса бэкенда SLogger с PHP/Laravel/SConcur на Go в корне репозитория (`cmd/`, `internal/`, `pkg/`, `go.mod`, `go.mk`).
+Архитектурный шаблон для новых модулей — [`docs/architecture.md`](../../docs/architecture.md).
 
 Связанные гайды и планы:
 - [Правила Go-репозиториев](../skills/go-repositories.md)
@@ -22,7 +22,8 @@
 - [x] Docker + Nginx (Strangler Fig): сервис `go-http` в `docker-compose.yml`, сборка всех бинарников в `docker/receiver/Dockerfile` и `makefile`, проксирование перенесённых маршрутов из `docker/nginx/templates/default.conf.template`.
 - [x] Временный контракт фронтенда `frontend/src/api-schema/go-admin-api.ts` (подмешивается в `ApiContainer.get()`), чтобы перенесённые роуты сразу удалялись из PHP и `admin-api-openapi-scheme.json`.
 - [x] CLI-фундамент: `cmd/console` на `spf13/cobra`, `pkg/foundation/console` (`Prompt`, `PromptSecret` через `x/term`, `WriteTable`), `make console c="..."`.
-- [x] Документация: `.ai/skills/go-repositories.md`, `.ai/skills/go-tests.md`, `.ai/plans/go-events-and-queues.md`, `.ai/README.md`, `.ai/architecture-notes.md`, `servers/receiver/docs/architecture.md`.
+- [x] Перенос Go-кодовой базы из `servers/receiver/` в корень репозитория (`cmd/`, `internal/`, `pkg/`, `docs/`, `go.mod`, `go.mk`, `LOG_DIR=storage/logs/receiver`, отдельная секция `# Go services` в `.env*`).
+- [x] Документация: `.ai/skills/go-repositories.md`, `.ai/skills/go-tests.md`, `.ai/plans/go-events-and-queues.md`, `.ai/README.md`, `.ai/architecture-notes.md`, `docs/architecture.md`.
 
 ---
 
@@ -56,7 +57,7 @@
 ## Этап 3. Планировщик (`cmd/cron`)
 
 - [ ] Добавить `github.com/robfig/cron/v3` и обёртку `pkg/foundation/cron` (`SkipIfStillRunning`, `Recover`, graceful stop внутри `pkg/foundation/app.App.Run`).
-- [ ] Создать бинарник `cmd/cron/main.go`, добавить `cron-build` в `servers/receiver/makefile`, `docker/receiver/Dockerfile`, `makefile` и сервис `go-cron` в `docker-compose.yml`.
+- [ ] Создать бинарник `cmd/cron/main.go`, добавить `go-cron-build` в `go.mk`, `docker/receiver/Dockerfile`, `makefile` и сервис `go-cron` в `docker-compose.yml`.
 - [ ] Перенести ежедневную очистку просроченных токенов (`user:tokens:clear`, `0 0 * * *`) в `cmd/cron` и удалить `DeleteExpiredUserTokensCommand` + `UserServiceProvider::setSchedule` из PHP.
 - [ ] По мере переноса модулей перевести оставшиеся cron-задачи:
   - [ ] `logs:index` (`* * * * *`, withoutOverlapping) — Этап 5.

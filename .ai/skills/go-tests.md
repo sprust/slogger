@@ -1,6 +1,6 @@
-# Go-тесты SLogger (`servers/receiver`)
+# Go-тесты SLogger
 
-Читать перед добавлением или изменением тестов в `servers/receiver` вместе с
+Читать перед добавлением или изменением Go-тестов (`cmd/`, `internal/`, `pkg/`) вместе с
 [go-repositories.md](go-repositories.md) и [tests.md](tests.md).
 
 ## Разделение unit и integration
@@ -14,7 +14,7 @@
 
 ## Изоляция и `testkit`
 
-- `servers/receiver/.env.testing` — статический отслеживаемый файл с тестовыми
+- `.env.testing` (секция `# Go services`) — статический отслеживаемый файл с тестовыми
   кредами, синхронный с корневым `.env.testing`.
 - Каждый интеграционный тест открывает окружение через `env := testkit.New(t)`:
   - `LoadTestingEnv(t)` перебивает переменные из `.env.testing` (`godotenv.Overload`);

@@ -27,7 +27,7 @@ class ReceiverMonitorCommand extends Command
      */
     public function handle(): int
     {
-        $fileStatsPath = base_path('servers/receiver/storage/stats.json');
+        $fileStatsPath = base_path('storage/stats.json');
 
         pcntl_async_signals(true);
 

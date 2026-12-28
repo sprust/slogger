@@ -104,9 +104,7 @@ services:
     ports:
       - ${RECIEVER_SOCKET_DOCKER_PORT:-10031}:${RECIEVER_SOCKET_PORT:-9030}
     volumes:
-      - ./servers/receiver:/app
-      - ./servers/receiver/.env:/app/.env
-      - ./servers/receiver/storage:/app/storage
+      - ./:/app
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: /app/bin/receiver
@@ -124,9 +122,7 @@ services:
       mysql:
         condition: service_healthy
     volumes:
-      - ./servers/receiver:/app
-      - ./servers/receiver/.env:/app/.env
-      - ./servers/receiver/storage:/app/storage
+      - ./:/app
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: /app/bin/http

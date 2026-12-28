@@ -84,7 +84,7 @@ make stop
 - SLogger is an observability/logging application: it collects traces and logs, stores and aggregates trace data, exposes admin/API endpoints for browsing traces and logs, provides dashboard views, and includes cleanup tooling.
 - Backend is a Laravel 12 application on PHP 8.4, running on SConcur — a concurrent coroutine HTTP runtime that executes each request in its own PHP Fiber inside a single long-lived process.
 - Frontend lives in `frontend/` and is a separate Vue 3 + Vite + TypeScript app.
-- Receiver is a standalone Go service in `servers/receiver/` that accepts trace payloads over TCP.
+- Go services (`cmd/`, `internal/`, `pkg/`, `go.mod`, `go.mk`) live in the repository root alongside the remaining Laravel backend during migration, accepting trace payloads over TCP, serving migrated `/admin-api/*` HTTP endpoints, and exposing CLI commands.
 - Storage: ClickHouse (traces, one `traces` table over the HTTP interface, `app/Services/Clickhouse`) + MongoDB (the receiver's buffer, counters, tree cache, incidents, notifications) + MySQL (users/services/auth) + RabbitMQ (queues) + Redis (cache, through the `sconcur` client and the `sconcur_redis` store).
 - Main orchestration is done through the root `makefile` and Docker Compose.
 - Domain code is organized mostly in `app/Modules`, while Eloquent models remain in `app/Models`.
@@ -108,41 +108,40 @@ Domain events are emitted for flows that trigger queues or framework side effect
 - `routes` — Laravel route definitions.
 - `tests` — backend tests, including module-oriented tests.
 - `packages` — local path Composer packages used by the application.
-- `servers/receiver` — receiver-specific service files and environment.
+- `cmd/`, `internal/`, `pkg/`, `docs/`, `go.mod`, `go.mk` — Go services (receiver, HTTP API, console CLI, stats viewer, Jet generator).
 - `storage/api` — generated OpenAPI artifacts and related files.
 
 ---
 
-## Receiver Service
+## Go Services (Root `cmd/`, `internal/`, `pkg/`)
 
-- `servers/receiver` is a separate Go service, not a Laravel submodule.
-- Its purpose is trace intake: it accepts incoming trace payloads over TCP socket, runs a transporter pipeline, and writes internal runtime stats to `servers/receiver/storage/stats.json`.
-- In Docker it runs as the `receiver` service from `docker-compose.yml` and starts the binary `/app/bin/receiver`.
-- It uses its own environment file mounted from `servers/receiver/.env`.
-- Receiver data and logs are kept under `servers/receiver/storage`.
+- Go services live in the repository root (`go.mod`, `go.mk`, `cmd/`, `internal/`, `pkg/`, `docs/`) as independent binaries sharing one Go module.
+- `receiver` accepts incoming trace payloads over TCP socket, runs a transporter pipeline, and writes runtime stats to `storage/stats.json` and logs to `storage/logs/receiver`.
+- `go-http` serves migrated `/admin-api/*` endpoints behind Nginx (Strangler Fig).
+- All Go binaries read the `# Go services` section in the root `.env` (kept separate from PHP variables so PHP can be removed cleanly later).
 
-### Receiver Tree
+### Go Tree
 
-- `servers/receiver/cmd/receiver/main.go` — main receiver binary entrypoint. Loads `.env`, initializes the application, and supplies socket server, transporter, watcher, trace metric and runtime stats tasks to `App.Run`.
-- `servers/receiver/cmd/http/main.go` — standalone Go HTTP API binary entrypoint (port `HTTP_PORT`, default `28095`). Mounts `chi` routes under `/admin-api` behind `auth/infra/http` middleware, serving `/admin-api/{auth,services,users}`, and runs `pkg/foundation/httpserver.Server` inside `App.Run`.
-- `servers/receiver/cmd/console/main.go` — standalone Go CLI binary entrypoint (`spf13/cobra`, `/app/bin/console`, `make console c="..."`). Registers module `infra/console` commands (`service:create`, `user:create`, `user:tokens:clear`).
-- `servers/receiver/pkg/foundation/app` — runs tasks concurrently and owns logging and shutdown signals. A signal or any task completion cancels the shared context; the application waits up to ten seconds for the remaining tasks and returns collected errors, including a shutdown timeout when applicable.
-- `servers/receiver/pkg/foundation/httpserver` — HTTP server with timeouts and graceful shutdown, `validator/v10` request decoding/validation (Laravel-compatible 422 errors), JSON response helpers (`{"data": ...}`), `Recoverer`/`AccessLog`/`CORS` middlewares, and `ErrorMapper`.
-- `servers/receiver/pkg/foundation/console` — interactive prompt helpers (`Prompt`, `PromptSecret`) and `tabwriter` table output (`WriteTable`) for `cmd/console` commands.
-- `servers/receiver/cmd/jetgen/main.go` — Go Jet generator for MySQL tables and models into `internal/platform/mysql/gen/{model,table}` (skips Laravel's `migrations` and `failed_jobs`).
-- `servers/receiver/cmd/stats/main.go` — local stats viewer that reads `storage/stats.json` and refreshes it in terminal.
-- `servers/receiver/cmd/receiver/socket_server/transport` — incoming auth and trace message envelopes and JSON decoding. Both trace payload lists are decoded before calling `Buffer.Save`; malformed input is rejected before either list is stored.
-- `servers/receiver/internal/modules/{auth,buffer,service,trace,trace_metric,user,watcher}` — Go business modules (layout and boundaries are described in `Go Module Architecture` below). Trace payloads, raw JSON data and grouped traces live in `trace/entities`; `buffer/entities.Batch` keeps trace data separately from string buffer record ids, so `Trace.Save` receives only trace data. The buffer repository quarantines malformed documents during batch reads, logging quarantine failures while still returning valid traces. BSON helpers are private to that repository; shared JSON and date helpers have no database dependencies.
-- `servers/receiver/internal/config` — receiver socket port, transporter batch size and shared connection settings loaded from environment on first access, plus hardcoded MongoDB/ClickHouse storage names (MySQL tables live in Jet's `internal/platform/mysql/gen/table`). Load `.env` before resolving modules or connections. `TRANSPORTER_BATCH_SIZE` defaults to 5000 and `MYSQL_MAX_CONNECTIONS` defaults to 70 when empty or invalid.
-- `servers/receiver/internal/platform/{mysql,mongodb,clickhouse}` — database connections, generated Go Jet MySQL tables/models (`internal/platform/mysql/gen`), and ClickHouse HTTP transport. Service lookups and watchers share the MySQL connection (`*sql.DB` with schema-less Jet tables); MongoDB repositories share the traces database connection. Client creation and connection lifecycle belong to platform; repositories receive connections and storage names through constructors. Retries do not classify database errors by type or code. Module errors expose `GetInternalError()` without `Unwrap()`.
-- `servers/receiver/makefile` — local build/run (`build`, `stats-build`, `http-build`), Jet generation (`jet-gen`), format (`fmt`), and verification (`vet`, `test`, `test-integration`, `check`) commands for the Go binaries.
-- `servers/receiver/.env.testing` and `servers/receiver/internal/testkit` — isolated Go test environment and guard targeting the `testing` Docker Compose services (`make test-prepare`), plus module-local `internal/testfactory` factories (see [skills/go-tests.md](skills/go-tests.md)).
-- `servers/receiver/go.mod` and `servers/receiver/go.sum` — isolated Go module definition and dependencies.
-- `servers/receiver/storage` — receiver-local persistent files such as logs and generated stats.
+- `cmd/receiver/main.go` — main receiver binary entrypoint. Loads `.env`, initializes the application, and supplies socket server, transporter, watcher, trace metric and runtime stats tasks to `App.Run`.
+- `cmd/http/main.go` — standalone Go HTTP API binary entrypoint (port `HTTP_PORT`, default `28095`). Mounts `chi` routes under `/admin-api` behind `auth/infra/http` middleware, serving `/admin-api/{auth,services,users}`, and runs `pkg/foundation/httpserver.Server` inside `App.Run`.
+- `cmd/console/main.go` — standalone Go CLI binary entrypoint (`spf13/cobra`, `/app/bin/console`, `make console c="..."`). Registers module `infra/console` commands (`service:create`, `user:create`, `user:tokens:clear`).
+- `pkg/foundation/app` — runs tasks concurrently and owns logging and shutdown signals. A signal or any task completion cancels the shared context; the application waits up to ten seconds for the remaining tasks and returns collected errors, including a shutdown timeout when applicable.
+- `pkg/foundation/httpserver` — HTTP server with timeouts and graceful shutdown, `validator/v10` request decoding/validation (Laravel-compatible 422 errors), JSON response helpers (`{"data": ...}`), `Recoverer`/`AccessLog`/`CORS` middlewares, and `ErrorMapper`.
+- `pkg/foundation/console` — interactive prompt helpers (`Prompt`, `PromptSecret`) and `tabwriter` table output (`WriteTable`) for `cmd/console` commands.
+- `cmd/jetgen/main.go` — Go Jet generator for MySQL tables and models into `internal/platform/mysql/gen/{model,table}` (skips Laravel's `migrations` and `failed_jobs`).
+- `cmd/stats/main.go` — local stats viewer that reads `storage/stats.json` and refreshes it in terminal.
+- `cmd/receiver/socket_server/transport` — incoming auth and trace message envelopes and JSON decoding. Both trace payload lists are decoded before calling `Buffer.Save`; malformed input is rejected before either list is stored.
+- `internal/modules/{auth,buffer,service,trace,trace_metric,user,watcher}` — Go business modules (layout and boundaries are described in `Go Module Architecture` below and `docs/architecture.md`). Trace payloads, raw JSON data and grouped traces live in `trace/entities`; `buffer/entities.Batch` keeps trace data separately from string buffer record ids, so `Trace.Save` receives only trace data. The buffer repository quarantines malformed documents during batch reads, logging quarantine failures while still returning valid traces. BSON helpers are private to that repository; shared JSON and date helpers have no database dependencies.
+- `internal/config` — receiver socket port, transporter batch size and shared connection settings loaded from environment on first access, plus hardcoded MongoDB/ClickHouse storage names (MySQL tables live in Jet's `internal/platform/mysql/gen/table`). Load `.env` before resolving modules or connections. `TRANSPORTER_BATCH_SIZE` defaults to 5000 and `MYSQL_MAX_CONNECTIONS` defaults to 70 when empty or invalid.
+- `internal/platform/{mysql,mongodb,clickhouse}` — database connections, generated Go Jet MySQL tables/models (`internal/platform/mysql/gen`), and ClickHouse HTTP transport. Service lookups and watchers share the MySQL connection (`*sql.DB` with schema-less Jet tables); MongoDB repositories share the traces database connection. Client creation and connection lifecycle belong to platform; repositories receive connections and storage names through constructors. Retries do not classify database errors by type or code. Module errors expose `GetInternalError()` without `Unwrap()`.
+- `go.mk` (included in root `makefile`) — Go build/run (`go-build`, `go-stats-build`, `go-http-build`, `go-console-build`), Jet generation (`go-jet-gen`), format (`go-fmt`), and verification (`go-vet`, `go-test`, `go-test-integration`, `go-check`) commands scoped to `./cmd/... ./internal/... ./pkg/...`.
+- `.env.testing` and `internal/testkit` — isolated Go test environment and guard targeting the `testing` Docker Compose services (`make test-prepare`), plus module-local `internal/testfactory` factories (see [skills/go-tests.md](skills/go-tests.md)).
+- `go.mod` and `go.sum` — Go module definition and dependencies.
+- `storage/logs/receiver` and `storage/stats.json` — receiver logs and generated stats.
 
 ### Go Module Architecture
 
-Top-level layers inside `servers/receiver`:
+Top-level layers of the Go codebase:
 
 - `cmd/*` — independent executable entrypoints and composition roots (`cmd/receiver`, `cmd/http`, `cmd/console`, `cmd/stats`, `cmd/jetgen`; future `cmd/cron`, `cmd/worker`). Each binary imports only the module entrypoints and `infra/<transport>` adapters it actually serves.
 - `pkg/foundation/*` — reusable runtime primitives without business knowledge (`app`, `httpserver`, `console`, `logging`).
@@ -175,8 +174,8 @@ HTTP request flow in `cmd/http`:
 ### Receiver Development Notes
 
 - Receiver has its own technology stack and lifecycle. Treat it as a separate executable service that integrates with the main application.
-- If a task touches trace ingestion format, socket protocol, or receiver transport behavior, inspect `servers/receiver` together with Laravel trace modules.
-- Generated or cached local artifacts like `servers/receiver/.gocache` and IDE files are not project source of truth.
+- If a task touches trace ingestion format, socket protocol, or receiver transport behavior, inspect Go `cmd/`/`internal/`/`pkg/` together with Laravel trace modules.
+- Generated or cached local artifacts like `.gocache`, `bin/` and IDE files are not project source of truth.
 - Receiver-specific changes that affect runtime behavior should be treated as source changes, even though they are outside `app/`.
 
 ---

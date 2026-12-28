@@ -1,11 +1,11 @@
-# Архитектура Go-сервиса (`servers/receiver`)
+# Архитектура Go-сервиса SLogger
 
 Схематическое описание архитектуры и руководство по добавлению новых модулей, транспортов и бинарников.
 
 Связанные гайды:
-- [Правила Go-репозиториев](../../../.ai/skills/go-repositories.md)
-- [Гайд по Go-тестам](../../../.ai/skills/go-tests.md)
-- [План событий, слушателей и очередей](../../../.ai/plans/go-events-and-queues.md)
+- [Правила Go-репозиториев](../.ai/skills/go-repositories.md)
+- [Гайд по Go-тестам](../.ai/skills/go-tests.md)
+- [План событий, слушателей и очередей](../.ai/plans/go-events-and-queues.md)
 
 ---
 
@@ -177,7 +177,7 @@ flowchart LR
 
 ## 6. Чек-лист добавления нового модуля
 
-1. **БД (если добавлена MySQL-таблица):** применить миграцию и выполнить `make jet-gen` в `servers/receiver/` для генерации `internal/platform/mysql/gen/{model,table}`.
+1. **БД (если добавлена MySQL-таблица):** применить миграцию и выполнить `make -f go.mk go-jet-gen` (или `make go-jet-gen`) для генерации `internal/platform/mysql/gen/{model,table}`.
 2. **Данные и хранилище:** создать `internal/objects/`, `internal/parameters/`, `internal/errors/`, `internal/repository/` (`builder_maker.go`, `raw_repository.go`, `repository.go`) и `internal/deps/deps.go`.
 3. **Домен:** реализовать `internal/domain/actions/{queries,mutations}/`, при необходимости `services/` и оркестрирующие `usecases/`.
 4. **Публичный фасад (опционально):** если модуль вызывается другими модулями, добавить `entities/` и `init.go` (`Init()`, `NewWithConnection(conn)`) строго без транспортных импортов.
@@ -186,7 +186,7 @@ flowchart LR
    - CLI: добавить `infra/console/{init,<command>}.go` и зарегистрировать в `cmd/console/main.go`.
 6. **Тесты:** добавить фабрики (`internal/testfactory/` или `testfactory/`), unit-тесты и интеграционные тесты (`//go:build integration`) с `internal/testkit` и `NewWithConnection(env.Mysql())`.
 7. **Верификация:**
-   - `make fmt` и проверка чистоты `gofmt -l cmd internal pkg`;
-   - `make check` (`go vet` + unit-тесты) и `make test-integration` (предварительно `make test-prepare` в корне);
+   - `make -f go.mk go-fmt` и проверка чистоты `gofmt -l cmd internal pkg`;
+   - `make -f go.mk go-check` (`go vet` + unit-тесты) и `make -f go.mk go-test-integration` (предварительно `make test-prepare` в корне);
    - проверка изоляции бинарников через `go list -deps ./cmd/<binary>`;
-   - сборка всех затронутых бинарников (`make build http-build console-build stats-build`).
+   - сборка всех затронутых бинарников (`make -f go.mk go-build go-http-build go-console-build go-stats-build`).

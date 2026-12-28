@@ -26,3 +26,6 @@ yarn-error.log
 app/Console/Commands/Local
 
 storage/slogger
+/storage/stats.json
+/bin
+/.gocache

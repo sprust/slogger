@@ -70,7 +70,7 @@ return [
         // receiver runs apart from the app, point LOGS_RECEIVER_PATH at its log folder.
         [
             'name'    => 'Receiver',
-            'folder'  => env('LOGS_RECEIVER_PATH', base_path('servers/receiver/storage/logs')),
+            'folder'  => env('LOGS_RECEIVER_PATH', storage_path('logs/receiver')),
             'pattern' => '*.log',
             'type'    => LogTypeEnum::Receiver,
         ],

@@ -1,6 +1,6 @@
-# Go-репозитории SLogger (`servers/receiver`)
+# Go-репозитории SLogger
 
-Читать перед созданием или расширением MySQL-репозиториев в `servers/receiver`
+Читать перед созданием или расширением MySQL-репозиториев в Go (`internal/modules/`)
 вместе с [README.md](../README.md).
 
 ## Область применения
@@ -86,6 +86,5 @@
 - Модульный `deps.Get()` регистрирует `<Entity>Repository` и `Raw<Entity>Repository`;
   приватный `<entity>BuilderMaker` остаётся инкапсулированным внутри пакета репозитория.
 - Таблицы Jet работают без хардкода имени БД (`table.UseSchema("")` вызывается
-  в `internal/platform/mysql`). После изменения схемы MySQL — `make jet-gen`
-  в `servers/receiver`.
-- Проверка: `make check` и `make build stats-build` в `servers/receiver`.
+  в `internal/platform/mysql`). После изменения схемы MySQL — `make -f go.mk go-jet-gen`.
+- Проверка: `make -f go.mk go-check` и `make -f go.mk go-build go-stats-build go-http-build go-console-build`.

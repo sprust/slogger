@@ -24,16 +24,17 @@ else
     export
 endif
 
+include go.mk
+
 env-copy:
 	cp -i .env.example .env
-	cp -i servers/receiver/.env.example servers/receiver/.env
 	cp -i frontend/.env.example frontend/.env
 
 setup:
 	docker-compose stop
 	docker-compose down
 	make build
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build console-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build
 	make ws-keys-init
 	make up
 	make composer c=install
@@ -263,7 +264,7 @@ receiver-monitor:
 	make art c=receiver:monitor
 
 receiver-build:
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make build stats-build http-build console-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build
 	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE)
 
 # sconcur/sconcur is not required directly: sconcur/laravel pins it to an exact

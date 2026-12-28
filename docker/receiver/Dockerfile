@@ -1,20 +1,26 @@
 FROM golang:1.26
 
+# Ignore PHP Composer's root vendor/ directory when ./:/app is bind-mounted.
+ENV GOFLAGS="-mod=readonly"
+
 RUN mkdir /app
 
 WORKDIR /app
 
-COPY servers/receiver /app
-RUN rm -rf /app/bin
-RUN rm -rf /app/storage
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY go.mk ./
+COPY cmd ./cmd
+COPY internal ./internal
+COPY pkg ./pkg
 
 RUN chmod 777 -R /app
 
-#RUN CGO_ENABLED=0 GOOS=linux go build -v -a -o /app/bin/receiver /app/cmd/server/main.go && chmod +x /app/bin/receiver
-RUN make build
-RUN make stats-build
-RUN make http-build
-RUN make console-build
+RUN make -f go.mk go-build
+RUN make -f go.mk go-stats-build
+RUN make -f go.mk go-http-build
+RUN make -f go.mk go-console-build
 
 # Container user & group
 ARG USER_ID

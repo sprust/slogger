@@ -1,58 +1,62 @@
-run:
+# Ignore PHP Composer's root vendor/ directory while PHP and Go coexist in root.
+export GOFLAGS := -mod=readonly
+GO_PACKAGES := ./cmd/... ./internal/... ./pkg/...
+
+go-run:
 	go run ./cmd/receiver/main.go ${c}
 
-build:
+go-build:
 	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/receiver ./cmd/receiver/main.go \
 		&& chmod +x ./bin/receiver
 
-bin-start:
+go-bin-start:
 	./bin/receiver ${c}
 
-stats-run:
+go-stats-run:
 	go run ./cmd/stats/main.go
 
-stats-build:
+go-stats-build:
 	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/stats ./cmd/stats/main.go \
 		&& chmod +x ./bin/stats
 
-stats-bin-start:
+go-stats-bin-start:
 	./bin/stats ${c}
 
-http-run:
+go-http-run:
 	go run ./cmd/http/main.go ${c}
 
-http-build:
+go-http-build:
 	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/http ./cmd/http/main.go \
 		&& chmod +x ./bin/http
 
-http-bin-start:
+go-http-bin-start:
 	./bin/http ${c}
 
-console-run:
+go-console-run:
 	go run ./cmd/console/main.go ${c}
 
-console-build:
+go-console-build:
 	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/console ./cmd/console/main.go \
 		&& chmod +x ./bin/console
 
-console-bin-start:
+go-console-bin-start:
 	./bin/console ${c}
 
-jet-gen:
+go-jet-gen:
 	go run ./cmd/jetgen/main.go
 
-test:
-	go test ./... ${c}
+go-test:
+	go test $(GO_PACKAGES) ${c}
 
-test-integration:
-	go test -tags=integration ./... ${c}
+go-test-integration:
+	go test -p 1 -tags=integration $(GO_PACKAGES) ${c}
 
-vet:
-	go vet ./...
+go-vet:
+	go vet $(GO_PACKAGES)
 
-fmt:
-	gofmt -w .
+go-fmt:
+	gofmt -w cmd internal pkg
 
-check:
-	make vet
-	make test
+go-check:
+	make -f go.mk go-vet
+	make -f go.mk go-test
