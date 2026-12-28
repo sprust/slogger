@@ -14,7 +14,6 @@ use App\Modules\Notification\Infrastructure\Http\Controllers\TelegramChannelCont
 use App\Modules\Notification\Infrastructure\Http\Controllers\WebhookChannelController;
 use App\Modules\Setting\Enums\SettingKeyEnum;
 use App\Modules\Setting\Infrastructure\Http\Controllers\SettingController;
-use App\Modules\Tools\Infrastructure\Http\Controllers\ToolLinksController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceAdminStoreController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceContentController;
 use App\Modules\Trace\Infrastructure\Http\Controllers\TraceController;
@@ -59,15 +58,6 @@ Route::prefix('/dashboard')
                 [TraceMetricController::class, 'index']
             )
                 ->name('trace-metrics');
-        }
-    );
-
-Route::prefix('/tools')
-    ->as('tools.')
-    ->group(
-        function () {
-            Route::get('/links', ToolLinksController::class)
-                ->name('links');
         }
     );
 

@@ -6,6 +6,7 @@ import (
 	"slogger/internal/config/internal/mongodbConfig"
 	"slogger/internal/config/internal/mysqlConfig"
 	"slogger/internal/config/internal/receiverConfig"
+	"slogger/internal/config/internal/toolsConfig"
 	"sync"
 )
 
@@ -15,6 +16,7 @@ var instance Config
 type Config interface {
 	Receiver() receiverConfig.Config
 	Http() httpConfig.Config
+	Tools() toolsConfig.Config
 	Mongodb() mongodbConfig.Config
 	Mysql() mysqlConfig.Config
 	Clickhouse() clickhouseConfig.Config
@@ -23,6 +25,7 @@ type Config interface {
 type config struct {
 	receiver   receiverConfig.Config
 	http       httpConfig.Config
+	tools      toolsConfig.Config
 	mongodb    mongodbConfig.Config
 	mysql      mysqlConfig.Config
 	clickhouse clickhouseConfig.Config
@@ -33,6 +36,7 @@ func Get() Config {
 		instance = &config{
 			receiver:   receiverConfig.Get(),
 			http:       httpConfig.Get(),
+			tools:      toolsConfig.Get(),
 			mongodb:    mongodbConfig.Get(),
 			mysql:      mysqlConfig.Get(),
 			clickhouse: clickhouseConfig.Get(),
@@ -48,6 +52,10 @@ func (c *config) Receiver() receiverConfig.Config {
 
 func (c *config) Http() httpConfig.Config {
 	return c.http
+}
+
+func (c *config) Tools() toolsConfig.Config {
+	return c.tools
 }
 
 func (c *config) Mysql() mysqlConfig.Config {

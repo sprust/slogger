@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	authHttp "slogger/internal/modules/auth/infra/http"
 	serviceHttp "slogger/internal/modules/service/infra/http"
+	toolsHttp "slogger/internal/modules/tools/infra/http"
 	userHttp "slogger/internal/modules/user/infra/http"
 	userTestFactory "slogger/internal/modules/user/testfactory"
 	"slogger/internal/platform/mysql"
@@ -34,6 +36,7 @@ func newTestRouter(t *testing.T) (*testkit.Env, http.Handler, string) {
 	router := newRouter(
 		authHttp.NewWithConnection(env.Mysql()),
 		serviceHttp.NewWithConnection(env.Mysql()),
+		toolsHttp.New(os.Getenv("RABBITMQ_ADMIN_URL")),
 		userHttp.NewWithConnection(env.Mysql()),
 	)
 
@@ -459,4 +462,25 @@ func TestAuthAndUserAdminHttp(t *testing.T) {
 
 	meSessionTwo := doRequest(router, http.MethodGet, "/admin-api/auth/me", loginTwoResp.Data.ApiToken, "")
 	assert.Equal(t, http.StatusOK, meSessionTwo.Code)
+}
+
+func TestToolsAdminHttp(t *testing.T) {
+	_, router, token := newTestRouter(t)
+
+	unauthRec := doRequest(router, http.MethodGet, "/admin-api/tools/links", "", "")
+	assert.Equal(t, http.StatusUnauthorized, unauthRec.Code)
+
+	rec := doRequest(router, http.MethodGet, "/admin-api/tools/links", token, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var resp struct {
+		Data []struct {
+			Name string `json:"name"`
+			Url  string `json:"url"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Data, 1)
+	assert.Equal(t, "RabbitMQ", resp.Data[0].Name)
+	assert.Equal(t, "http://localhost:25672", resp.Data[0].Url)
 }

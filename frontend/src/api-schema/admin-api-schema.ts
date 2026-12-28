@@ -455,33 +455,6 @@ export namespace AdminApi {
 
   /**
  * No description
- * @name ToolsLinksList
- * @request GET:/admin-api/tools/links
- * @secure
- * @response `200` `{
-    data: ({
-    name: string,
-    url: string,
-
-})[],
-
-}` description
-*/
-  export namespace ToolsLinksList {
-    export type RequestParams = {};
-    export type RequestQuery = {};
-    export type RequestBody = never;
-    export type RequestHeaders = {};
-    export type ResponseBody = {
-      data: {
-        name: string;
-        url: string;
-      }[];
-    };
-  }
-
-  /**
- * No description
  * @name SettingsList
  * @request GET:/admin-api/settings
  * @secure
@@ -5110,38 +5083,6 @@ export class Api<
         any
       >({
         path: `/admin-api/dashboard/trace-metrics/${serviceId}`,
-        method: "GET",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
- * No description
- *
- * @name ToolsLinksList
- * @request GET:/admin-api/tools/links
- * @secure
- * @response `200` `{
-    data: ({
-    name: string,
-    url: string,
-
-})[],
-
-}` description
- */
-    toolsLinksList: (params: RequestParams = {}) =>
-      this.request<
-        {
-          data: {
-            name: string;
-            url: string;
-          }[];
-        },
-        any
-      >({
-        path: `/admin-api/tools/links`,
         method: "GET",
         secure: true,
         format: "json",

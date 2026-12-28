@@ -277,7 +277,7 @@ class OpenApiGeneratorTest extends TestCase
         );
 
         self::assertCount(
-            70,
+            69,
             $schema['paths']
         );
 

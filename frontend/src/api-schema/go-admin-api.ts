@@ -122,6 +122,19 @@ export namespace GoAdminApi {
         };
     }
 
+    export namespace ToolsLinksList {
+        export type RequestParams = {};
+        export type RequestQuery = {};
+        export type RequestBody = never;
+        export type RequestHeaders = {};
+        export type ResponseBody = {
+            data: {
+                name: string;
+                url: string;
+            }[];
+        };
+    }
+
     export namespace UsersList {
         export type RequestParams = {};
         export type RequestQuery = {};
@@ -273,6 +286,15 @@ export function createGoAdminApi(client: HttpClient<unknown>) {
                 body: data,
                 secure: true,
                 type: ContentType.Json,
+                format: "json",
+                ...params,
+            }),
+
+        toolsLinksList: (params: RequestParams = {}) =>
+            client.request<GoAdminApi.ToolsLinksList.ResponseBody, any>({
+                path: `/admin-api/tools/links`,
+                method: "GET",
+                secure: true,
                 format: "json",
                 ...params,
             }),

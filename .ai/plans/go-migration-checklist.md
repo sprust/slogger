@@ -40,9 +40,9 @@
 
 ## Этап 2. Простые MySQL и stateless HTTP-модули (без очередей и ClickHouse)
 
-- [ ] **`Tools`**:
-  - [ ] `internal/modules/tools` (`infra/http` → `GET /admin-api/tools/links`, env-конфиг ссылок).
-  - [ ] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционный тест, удаление PHP-модуля `Tools`.
+- [x] **`Tools`**:
+  - [x] `internal/modules/tools` (`infra/http` → `GET /admin-api/tools/links`, env-конфиг ссылок).
+  - [x] Подключение в `cmd/http`, nginx, `go-admin-api.ts`, `make oa-generate`, интеграционный тест, удаление PHP-модуля `Tools`.
 - [ ] **`Setting`**:
   - [ ] `internal/modules/setting`: MySQL-репозитории по таблице `settings` (`RawSettingRepository` + `SettingRepository`), реестр ключей/описаний/env-дефолтов, публичный фасад для чтения настроек другими Go-модулями.
   - [ ] `setting/infra/http`: `GET /admin-api/settings`, `PATCH /admin-api/settings/{key}`, `DELETE /admin-api/settings/{key}`.
