@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"slogger/internal/config"
+	commonConsole "slogger/internal/modules/common/infra/console"
 	serviceConsole "slogger/internal/modules/service/infra/console"
 	userConsole "slogger/internal/modules/user/infra/console"
 	userTestFactory "slogger/internal/modules/user/testfactory"
@@ -27,6 +29,7 @@ func executeCommand(
 	t.Helper()
 
 	root := newRootCommand(
+		commonConsole.NewCommands(env.Rabbitmq(), config.LoadRabbitmqFromEnv().QueueNames()),
 		serviceConsole.NewWithConnection(env.Mysql()),
 		userConsole.NewWithConnection(env.Mysql()),
 	)
@@ -189,4 +192,14 @@ func TestUserTokensClearCommand(t *testing.T) {
 	).Scan(&activeCount)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, activeCount, 1)
+}
+
+func TestQueuesDeclareCommand(t *testing.T) {
+	env := testkit.New(t)
+
+	out, err := executeCommand(t, env, "", "queues:declare")
+	require.NoError(t, err)
+	assert.Contains(t, out, "declared: go.default, go.default.retry, go.default.dlq")
+	assert.Contains(t, out, "declared: go.trace-tree, go.trace-tree.retry, go.trace-tree.dlq")
+	assert.Contains(t, out, "declared: go.traces-clearing, go.traces-clearing.retry, go.traces-clearing.dlq")
 }

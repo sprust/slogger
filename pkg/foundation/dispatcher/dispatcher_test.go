@@ -285,3 +285,45 @@ func TestJobSpecEmptyPayloadNilSafetyAndTypedHandler(t *testing.T) {
 	assert.False(t, IsPermanent(nil))
 	assert.Nil(t, Permanent(nil))
 }
+
+func TestJobRegistrySupportsMultiplePayloadVersionsForRollingDeploys(t *testing.T) {
+	type payloadV1 struct {
+		Id string `json:"id"`
+	}
+	type payloadV2 struct {
+		Id       string `json:"id"`
+		Priority string `json:"priority"`
+	}
+
+	specV1 := NewJobSpec[payloadV1]("notification.send", "default", WithVersion(1))
+	specV2 := NewJobSpec[payloadV2]("notification.send", "default", WithVersion(2))
+	specV2WrongQueue := NewJobSpec[payloadV2]("notification.send", "other", WithVersion(2))
+
+	registry := NewJobRegistry("default", "other")
+	require.NoError(t, registry.RegisterJob(specV1.Define(func(context.Context, *payloadV1) error { return nil })))
+	require.NoError(t, registry.RegisterJob(specV2.Define(func(context.Context, *payloadV2) error { return nil })))
+
+	// Duplicate (name, version) and queue mismatch across versions are rejected.
+	assert.Error(t, registry.RegisterJob(specV1.Define(func(context.Context, *payloadV1) error { return nil })))
+	assert.ErrorIs(t, registry.RegisterJob(specV2WrongQueue.Define(func(context.Context, *payloadV2) error { return nil })), ErrJobQueueMismatch)
+
+	maxVer, ok := registry.MaxVersion("notification.send")
+	require.True(t, ok)
+	assert.Equal(t, 2, maxVer)
+
+	defV1, ok := registry.LookupVersion("notification.send", 1)
+	require.True(t, ok)
+	assert.Equal(t, 1, defV1.Version())
+
+	defV2, ok := registry.LookupVersion("notification.send", 2)
+	require.True(t, ok)
+	assert.Equal(t, 2, defV2.Version())
+
+	_, okV3 := registry.LookupVersion("notification.send", 3)
+	assert.False(t, okV3)
+
+	// Latest version is used as default publish route.
+	latest, ok := registry.Lookup("notification.send")
+	require.True(t, ok)
+	assert.Equal(t, 2, latest.Version())
+}

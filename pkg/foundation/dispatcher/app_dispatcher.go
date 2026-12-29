@@ -9,11 +9,20 @@ import (
 	"slogger/pkg/foundation/events"
 )
 
-// JobRegistry holds the boot-time allow-list of queues and job definitions.
+type jobKey struct {
+	name    string
+	version int
+}
+
+// JobRegistry holds the boot-time allow-list of queues, publish routes, and versioned job handlers.
+// Multiple payload versions of the same job name (e.g. v1 and v2 during a rolling deploy) may be
+// registered simultaneously on the same queue; the highest version is used as the publish route.
 type JobRegistry struct {
 	mu            sync.RWMutex
 	allowedQueues map[string]struct{}
-	jobs          map[string]*JobDefinition
+	publishRoutes map[string]*JobDefinition
+	handlers      map[jobKey]*JobDefinition
+	maxVersions   map[string]int
 }
 
 func NewJobRegistry(allowedQueues ...string) *JobRegistry {
@@ -26,7 +35,9 @@ func NewJobRegistry(allowedQueues ...string) *JobRegistry {
 
 	return &JobRegistry{
 		allowedQueues: queues,
-		jobs:          make(map[string]*JobDefinition),
+		publishRoutes: make(map[string]*JobDefinition),
+		handlers:      make(map[jobKey]*JobDefinition),
+		maxVersions:   make(map[string]int),
 	}
 }
 
@@ -63,10 +74,10 @@ func (r *JobRegistry) RegisterJob(def *JobDefinition) error {
 		return fmt.Errorf("job %q handler is nil", def.name)
 	}
 
-	return r.store(def)
+	return r.store(def, true)
 }
 
-// RegisterSpec registers a JobSpec's routing metadata and policy for publisher-only processes
+// RegisterSpec registers one or more JobSpecs for publisher-only processes
 // without importing worker job handler implementations.
 func (r *JobRegistry) RegisterSpec(routes ...JobRoute) error {
 	for _, route := range routes {
@@ -87,7 +98,7 @@ func (r *JobRegistry) RegisterSpec(routes ...JobRoute) error {
 			return fmt.Errorf("job %q queue is required", def.name)
 		}
 
-		if err := r.store(def); err != nil {
+		if err := r.store(def, false); err != nil {
 			return err
 		}
 	}
@@ -95,7 +106,12 @@ func (r *JobRegistry) RegisterSpec(routes ...JobRoute) error {
 	return nil
 }
 
-func (r *JobRegistry) store(def *JobDefinition) error {
+func (r *JobRegistry) store(def *JobDefinition, withHandler bool) error {
+	version := def.Version()
+	if version <= 0 {
+		version = DefaultJobVersion
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -105,22 +121,73 @@ func (r *JobRegistry) store(def *JobDefinition) error {
 		}
 	}
 
-	if _, exists := r.jobs[def.name]; exists {
-		return fmt.Errorf("job %q is already registered", def.name)
+	if existingRoute, exists := r.publishRoutes[def.name]; exists {
+		if existingRoute.Queue() != def.queue {
+			return fmt.Errorf(
+				"job %q v%d queue %q conflicts with existing queue %q: %w",
+				def.name,
+				version,
+				def.queue,
+				existingRoute.Queue(),
+				ErrJobQueueMismatch,
+			)
+		}
 	}
 
-	r.jobs[def.name] = def
+	key := jobKey{name: def.name, version: version}
+
+	if withHandler {
+		if _, exists := r.handlers[key]; exists {
+			return fmt.Errorf("job %q v%d is already registered", def.name, version)
+		}
+		r.handlers[key] = def
+	} else {
+		if existing, exists := r.publishRoutes[def.name]; exists && existing.Version() == version {
+			return fmt.Errorf("job %q v%d is already registered", def.name, version)
+		}
+	}
+
+	if curMax, exists := r.maxVersions[def.name]; !exists || version >= curMax {
+		r.maxVersions[def.name] = version
+		r.publishRoutes[def.name] = def
+	}
 
 	return nil
 }
 
+// Lookup returns the latest registered definition (publish route) for jobName.
 func (r *JobRegistry) Lookup(jobName string) (*JobDefinition, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	def, ok := r.jobs[jobName]
+	def, ok := r.publishRoutes[jobName]
 
 	return def, ok
+}
+
+// LookupVersion returns the worker handler registered for an exact (jobName, version) pair.
+func (r *JobRegistry) LookupVersion(jobName string, version int) (*JobDefinition, bool) {
+	if version <= 0 {
+		version = DefaultJobVersion
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	def, ok := r.handlers[jobKey{name: jobName, version: version}]
+
+	return def, ok
+}
+
+// MaxVersion reports the highest registered version for jobName (used by workers to detect
+// newer in-flight messages during rolling deploys).
+func (r *JobRegistry) MaxVersion(jobName string) (int, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	maxVer, ok := r.maxVersions[jobName]
+
+	return maxVer, ok
 }
 
 func (r *JobRegistry) IsQueueAllowed(queueName string) bool {
@@ -241,10 +308,15 @@ func (d *AppDispatcher) DispatchJob(ctx context.Context, job Job) error {
 		return fmt.Errorf("failed to marshal job %q payload: %w", jobName, err)
 	}
 
+	version := def.Version()
+	if versioned, ok := job.(interface{ JobVersion() int }); ok && versioned.JobVersion() > 0 {
+		version = versioned.JobVersion()
+	}
+
 	req := NewPublishRequest(
 		jobName,
 		queueName,
-		def.Version(),
+		version,
 		payload,
 		def.Delay(),
 		def.MaxAttempts(),

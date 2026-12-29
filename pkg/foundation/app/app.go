@@ -38,7 +38,17 @@ func InitApp() *App {
 	return instance
 }
 
-func (a *App) Run(tasks ...func(context.Context) error) (err error) {
+const defaultShutdownTimeout = 10 * time.Second
+
+func (a *App) Run(tasks ...func(context.Context) error) error {
+	return a.RunWithTimeout(defaultShutdownTimeout, tasks...)
+}
+
+func (a *App) RunWithTimeout(shutdownTimeout time.Duration, tasks ...func(context.Context) error) (err error) {
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = defaultShutdownTimeout
+	}
+
 	logger := a.logger
 	if logger == nil {
 		logger = logging.Init()
@@ -51,7 +61,7 @@ func (a *App) Run(tasks ...func(context.Context) error) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	err = a.runTasks(ctx, 10*time.Second, tasks...)
+	err = a.runTasks(ctx, shutdownTimeout, tasks...)
 
 	if err != nil {
 		slog.Error("Application stopped with error", "error", err)

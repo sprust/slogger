@@ -14,24 +14,24 @@
 Один Go-модуль собирается в несколько независимых бинарников. Каждый бинарник — отдельная точка композиции, которая импортирует только нужные ему адаптеры `infra/<transport>` и не тянет зависимости других транспортов.
 
 ```mermaid
-flowchart LR
+flowchart TD
     daemon["cmd/receiver (TCP / фоновые задачи)"] -->|"только init.go"| facade["modules/{mod}"]
     http["cmd/http (HTTP API)"] -->|"infra/http"| infraHttp["modules/{mod}/infra/http"]
     cli["cmd/console (CLI)"] -->|"infra/console"| infraCli["modules/{mod}/infra/console"]
     cron["cmd/cron (планировщик)"] -->|"infra/cron"| infraCron["modules/{mod}/infra/cron"]
-    future["cmd/worker (будущий)"] -->|"infra/jobs, infra/listeners"| infraAsync["modules/{mod}/infra/{jobs,listeners}"]
+    worker["cmd/worker (очереди RabbitMQ)"] -->|"infra/jobs, infra/listeners"| infraAsync["modules/{mod}/infra/{jobs,listeners}"]
 
     facade --> domain["modules/{mod}/internal/domain"]
     infraHttp --> domain
     infraCli --> domain
     infraCron --> domain
     infraAsync --> domain
-    domain --> platform["internal/platform/{mysql,mongodb,clickhouse}"]
+    domain --> platform["internal/platform/{mysql,mongodb,clickhouse,rabbitmq}"]
 ```
 
 Правило изоляции бинарников:
 - корень модуля `<mod>/init.go` **никогда** не импортирует транспортные пакеты (`chi`, `validator`, `httpserver`, `cobra`, `term`, `cron` и т.д.);
-- бинарник `cmd/<binary>` подключает только свой транспорт (`cmd/http` → `infra/http`, `cmd/console` → `infra/console`, `cmd/cron` → `infra/cron`, `cmd/receiver` → только `init.go`).
+- бинарник `cmd/<binary>` подключает только свой транспорт (`cmd/http` → `infra/http`, `cmd/console` → `infra/console`, `cmd/cron` → `infra/cron`, `cmd/worker` → `infra/jobs` + `infra/listeners`, `cmd/receiver` → только `init.go`).
 
 ---
 
@@ -95,9 +95,18 @@ internal/modules/<module>/
 │   ├── console/
 │   │   ├── init.go              # Init() / NewWithConnection(conn) -> *Commands, Register(root)
 │   │   └── <command>.go         # Одна команда = один файл (флаги + интерактивный fallback)
-│   └── cron/
-│       ├── init.go              # Init() / NewWithConnection(conn) -> *Schedules, Tasks() []*cron.Task
-│       └── <task>.go            # Одна периодическая задача = один файл
+│   ├── cron/
+│   │   ├── init.go              # Init() / NewWithConnection(conn) -> *Schedules, Tasks() []*cron.Task
+│   │   └── <task>.go            # Одна периодическая задача = один файл
+│   ├── listeners/
+│   │   ├── init.go              # Init() -> *Listeners, Register(bus *events.Bus)
+│   │   └── <listener>.go        # Синхронный слушатель события (единственное место для DispatchJob)
+│   └── jobs/
+│       ├── init.go              # Init() -> *Jobs, Jobs() []*dispatcher.JobDefinition
+│       ├── <jobName>/
+│       │   └── job.go           # JobSpec[Payload] + конструктор New<Job>(...)
+│       ├── <job>.go             # Приватный обработчик джобы (1 джоба = 1 файл)
+│       └── error_classifier.go  # (опционально) перевод доменных ошибок в FailPermanently / FailWithRetryAfter
 └── internal/                    # Приватная часть модуля (изолирована компилятором Go)
     ├── deps/
     │   └── deps.go              # Get() / New(conn) — сборка репозиториев и коллекторов модуля
@@ -117,6 +126,7 @@ internal/modules/<module>/
     │   ├── actions/
     │   │   ├── queries/         # <actionName>/action.go
     │   │   └── mutations/       # <actionName>/action.go
+    │   ├── events/              # Иммутабельные доменные события (или <mod>/events/ для межмодульных)
     │   ├── services/            # Доменные сервисы и stateful-коллекторы
     │   └── usecases/            # <useCaseName>/usecase.go
     └── testfactory/             # Модульные фабрики для интеграционных тестов
@@ -129,7 +139,7 @@ internal/modules/<module>/
 ### HTTP-запрос (`infra/http`)
 
 ```mermaid
-flowchart LR
+flowchart TD
     req["HTTP Request"] <--> mw["Global MW: Recoverer -> AccessLog -> CORS"]
     mw <--> auth["Auth MW (для защищённых групп)"]
     auth <--> rt["router.Route / router.New (chi + DecodeRequest)"]
@@ -145,7 +155,7 @@ flowchart LR
 HTTP-фундамент разделён на 3 сфокусированных пакета со строгими зависимостями:
 
 ```mermaid
-flowchart LR
+flowchart TD
     router["pkg/foundation/httpserver/router (chi + validator/v10)"] --> httpserver["pkg/foundation/httpserver (net/http)"]
     router --> resource["pkg/foundation/httpserver/resource (stdlib only)"]
     httpserver --> resource
@@ -260,7 +270,7 @@ func (h *Handler) Delete(ctx context.Context, req *entityIdRequest) (resource.Re
 ### Консольная команда (`infra/console`)
 
 ```mermaid
-flowchart LR
+flowchart TD
     cmd["cmd/console (cobra root + SIGINT/SIGTERM)"] <--> adapter["{mod}/infra/console"]
     adapter <-->|"флаги или Prompt / PromptSecret / WriteTable"| io["cmd.InOrStdin / cmd.OutOrStdout"]
     adapter <--> uc["UseCase / Action"]
@@ -275,7 +285,7 @@ flowchart LR
 ### Планировщик (`infra/cron`)
 
 ```mermaid
-flowchart LR
+flowchart TD
     cron["cmd/cron (pkg/foundation/cron + app.Run)"] <-->|"cron.Module: Tasks() []*cron.Task"| adapter["{mod}/infra/cron"]
     adapter <--> domain["UseCase / Action"]
     domain <--> repo["Repository"]
@@ -285,10 +295,40 @@ flowchart LR
 - Каждый модуль реализует `cron.Module` (`Tasks() []*cron.Task`) в `infra/cron/init.go` (`Init()`, `NewWithConnection(conn)`) и выносит обработчики в отдельные файлы `infra/cron/<task>.go`.
 - Бинарник `cmd/cron/main.go` подключает модули одной строкой через `scheduler.Register(modules...)`, запускает `scheduler.Run(ctx)` и закрывает пулы БД при выходе.
 
+### События, слушатели и очереди RabbitMQ (`infra/listeners`, `infra/jobs`)
+
+```mermaid
+flowchart TD
+    action["Action / UseCase"] -->|"PublishEvent(ctx, event)"| bus["pkg/foundation/events.Bus (sync)"]
+    bus -->|"sync"| listener["{mod}/infra/listeners"]
+    listener -->|"DispatchJob(ctx, job)"| disp["pkg/foundation/dispatcher"]
+    disp -->|"Publisher Confirms"| rmq["internal/platform/rabbitmq"]
+    rmq -->|"QoS + worker pool"| worker["cmd/worker -> {mod}/infra/jobs"]
+    worker --> target["UseCase / Action"]
+```
+
+- **In-process события и слушатели (`pkg/foundation/events` + `infra/listeners`)**:
+  - Типизированная шина `Bus` (`Subscribe[E]`, `Publish[E]`, `PublishAny`, `Register(modules...)`, `Freeze()`), `recover()` паник.
+  - Слушатели **не могут отправляться как джобы в очередь** — они всегда выполняются синхронно в рамках процесса (если в коде нет явного `go ...`).
+  - Постановка джоб в очередь разрешена **только по цепочке `Event -> Listener -> DispatchJob`**: доменные `Action`/`UseCase` публикуют события (`PublishEvent`), а слушатель в `infra/listeners` решает, какую джобу поставить в очередь.
+- **Джобы как единая точка правды (`pkg/foundation/dispatcher` + `infra/jobs`)**:
+  - **Все джобы живут строго в `infra/jobs`** (слой `domain` не знает про джобы и очереди):
+    - спецификация и конструктор — в отдельном пакете `infra/jobs/<jobName>/job.go` через `dispatcher.NewJobSpec[Payload](name, queue, WithVersion/WithDelay/WithMaxAttempts/WithBackoff/WithTimeout)` + `New<Job>(...) dispatcher.Job`;
+    - регистрация и обработчики — в `infra/jobs/init.go` и `infra/jobs/<job>.go`.
+  - Политика джобы задаётся **только в `NewJobSpec`** (без переопределения в `Define` и `DispatchJob`), поэтому отправители (`registry.RegisterSpec(...)`) и воркер (`registry.Register(modJobs.Init())`) всегда работают по одинаковым правилам.
+  - Обработчик в `infra/jobs/<job>.go` — приватный метод `func (j *Jobs) handle(ctx, *Payload) error`, вызывающий один UseCase и не содержащий кода ретраев. Особые доменные ошибки (например `FailPermanently()` / `FailWithRetryAfter(d)`) маппятся через `WithErrorClassifier` (аналог `infra/http/error_mapper.go`).
+  - **Версионность при деплое (zero-downtime):** `JobRegistry` хранит обработчики по ключу `(name, version)`. При несовместимом изменении payload на время переходного деплоя в воркере регистрируются одновременно `v1` и `v2` (`WithVersion(1)` и `WithVersion(2)`), а продюсер переключается на `v2`. Если воркер со старой версией получает сообщение с более новой `version > maxVersion` — он не убивает его в DLQ, а откладывает через `.retry`, чтобы сообщение подхватил обновлённый воркер.
+- **Транспорт RabbitMQ (`internal/platform/rabbitmq` + `cmd/worker`)**:
+  - Топология (`<prefix><queue>`, `<prefix><queue>.retry`, `<prefix><queue>.dlq`) объявляется идемпотентно командой `make console c="queues:declare"`.
+  - Публикация использует Publisher Confirms; ошибки ретраятся через `.retry` (с `Expiration`) до `max_attempts`, затем (или при `FailPermanently` / битом JSON / неизвестной джобе) уходят в `.dlq` с заголовком `x-error` до `Ack`.
+  - Каждое попадание в `.dlq` пишется в отдельный ежедневный лог (`FAILED_JOBS_LOG_DIR/YYYY-MM-DD.log`, ротация через `FAILED_JOBS_LOG_KEEP_DAYS`, `logging.NewDailyFileLogger`) структурированной записью `failed_job` с `job`, `version`, `queue`, `dlq`, `job_id`, `attempt`, `reason` и **полным JSON `payload`**.
+  - `cmd/worker` запускает `Consumer.Run` через `app.RunWithTimeout(30s, ...)` с мягким drain активных задач и реконнектом.
+  - В юнит- и бизнес-тестах модулей используется `testkit.NewFakeDispatcher()`.
+
 ### Межмодульный вызов
 
 ```mermaid
-flowchart LR
+flowchart TD
     caller["Module A: internal/domain/actions"] <-->|"интерфейс на стороне A"| facade["Module B: init.go + entities/"]
     facade <--> domainB["Module B: internal/domain/actions"]
 ```
@@ -306,6 +346,7 @@ flowchart LR
 4. **Ошибки:** модульная ошибка реализует `GetInternalError() error` без `Unwrap()`.
 5. **Конструкторы и DI:** у каждого Action, UseCase, Collector и адаптера есть `New(...)` (для явной сборки и тестов с `env.Mysql()`) и `Get()`/`Init()` (синглтон для продакшен-сборки).
 6. **HTTP-хендлеры и ресурсы:** хендлеры имеют единую сигнатуру `func(ctx context.Context, req *Req) (Res, error)` и монтируются через `router.Route` / `router.New` с адаптерами `router.JSON` (ресурс → `200 {"data": ...}`, `nil, nil` → пустой `200`) и `router.Response` (`httpserver.Responder`). Каждый HTTP-ресурс обязан быть экспортируемой структурой со встроенным `resource.Base` (pointer receiver запрещает передачу по значению и утечку доменных DTO/моделей БД в JSON) и конструктором `New<Name>Resource(...) *<Name>Resource`.
+7. **События, слушатели и джобы:** слушатели (`infra/listeners`) всегда синхронны в рамках процесса (не отправляются как джобы в очередь; асинхронность — только при явном `go ...` или постановке джобы); все джобы (спецификации `<jobName>/job.go` и обработчики) живут строго в `infra/jobs`; диспатч джоб разрешён **только** по цепочке `Event -> Listener -> DispatchJob`.
 
 ---
 
@@ -318,10 +359,11 @@ flowchart LR
 5. **Транспорт:**
    - HTTP: добавить `infra/http/{init,handler,requests,resources,error_mapper}.go`, смонтировать в `cmd/http/main.go`, перевести маршрут в `docker/nginx/templates/default.conf.template` (и при миграции с PHP — убрать старые роуты и перегенерировать OpenAPI).
    - CLI: добавить `infra/console/{init,<command>}.go` и зарегистрировать в `cmd/console/main.go`.
-   - Cron: добавить `infra/cron/init.go` и зарегистрировать в `cmd/cron/main.go`.
+   - Cron: добавить `infra/cron/{init,<task>}.go` и зарегистрировать в `cmd/cron/main.go`.
+   - Events / Jobs: добавить события в `domain/events/`, слушатели в `infra/listeners/{init,<listener>}.go` и джобы в `infra/jobs/{init,<jobName>/job.go,<job>.go}`, зарегистрировать в `cmd/worker/main.go` (и `RegisterSpec` в publisher-only процессах). Диспатч джоб — только из слушателей по цепочке `Event -> Listener -> DispatchJob`.
 6. **Тесты:** добавить фабрики (`internal/testfactory/` или `testfactory/`), unit-тесты и интеграционные тесты (`//go:build integration`) с `internal/testkit` и `NewWithConnection(env.Mysql())`.
 7. **Верификация:**
    - `make -f go.mk go-fmt` и проверка чистоты `gofmt -l cmd internal pkg`;
    - `make -f go.mk go-check` (`go vet` + unit-тесты) и `make -f go.mk go-test-integration` (предварительно `make test-prepare` в корне);
    - проверка изоляции бинарников через `go list -deps ./cmd/<binary>`;
-   - сборка всех затронутых бинарников (`make -f go.mk go-build go-http-build go-console-build go-cron-build go-stats-build`).
+   - сборка всех затронутых бинарников (`make -f go.mk go-build go-http-build go-console-build go-cron-build go-worker-build go-stats-build`).

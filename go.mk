@@ -52,6 +52,16 @@ go-cron-build:
 go-cron-bin-start:
 	./bin/cron ${c}
 
+go-worker-run:
+	go run ./cmd/worker/main.go ${c}
+
+go-worker-build:
+	CGO_ENABLED=0 GOOS=linux go build -v -a -o ./bin/worker ./cmd/worker/main.go \
+		&& chmod +x ./bin/worker
+
+go-worker-bin-start:
+	./bin/worker ${c}
+
 go-jet-gen:
 	go run ./cmd/jetgen/main.go
 

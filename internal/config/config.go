@@ -6,6 +6,7 @@ import (
 	"slogger/internal/config/internal/mcpConfig"
 	"slogger/internal/config/internal/mongodbConfig"
 	"slogger/internal/config/internal/mysqlConfig"
+	"slogger/internal/config/internal/rabbitmqConfig"
 	"slogger/internal/config/internal/receiverConfig"
 	"slogger/internal/config/internal/settingConfig"
 	"slogger/internal/config/internal/toolsConfig"
@@ -14,6 +15,12 @@ import (
 
 var once sync.Once
 var instance Config
+
+type RabbitmqConfig = rabbitmqConfig.Config
+
+func LoadRabbitmqFromEnv() RabbitmqConfig {
+	return rabbitmqConfig.LoadFromEnv()
+}
 
 type Config interface {
 	Receiver() receiverConfig.Config
@@ -24,6 +31,7 @@ type Config interface {
 	Mongodb() mongodbConfig.Config
 	Mysql() mysqlConfig.Config
 	Clickhouse() clickhouseConfig.Config
+	Rabbitmq() rabbitmqConfig.Config
 }
 
 type config struct {
@@ -35,6 +43,7 @@ type config struct {
 	mongodb    mongodbConfig.Config
 	mysql      mysqlConfig.Config
 	clickhouse clickhouseConfig.Config
+	rabbitmq   rabbitmqConfig.Config
 }
 
 func Get() Config {
@@ -48,6 +57,7 @@ func Get() Config {
 			mongodb:    mongodbConfig.Get(),
 			mysql:      mysqlConfig.Get(),
 			clickhouse: clickhouseConfig.Get(),
+			rabbitmq:   rabbitmqConfig.Get(),
 		}
 	})
 
@@ -84,4 +94,8 @@ func (c *config) Clickhouse() clickhouseConfig.Config {
 
 func (c *config) Mongodb() mongodbConfig.Config {
 	return c.mongodb
+}
+
+func (c *config) Rabbitmq() rabbitmqConfig.Config {
+	return c.rabbitmq
 }

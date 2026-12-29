@@ -11,6 +11,7 @@ RECEIVER_CLI="docker-compose exec $(RECEIVER_SERVICE) "
 
 GO_HTTP_SERVICE="go-http"
 GO_CRON_SERVICE="go-cron"
+GO_WORKER_SERVICE="go-worker"
 
 FRONTEND_SERVICE="frontend"
 FRONTEND_CLI="docker-compose run --rm $(FRONTEND_SERVICE) "
@@ -35,7 +36,7 @@ setup:
 	docker-compose stop
 	docker-compose down
 	make build
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build go-cron-build
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build go-cron-build go-worker-build
 	make ws-keys-init
 	make up
 	make composer c=install
@@ -97,7 +98,7 @@ test:
 	"$(PHP_FPM_CLI)"php tests/console.php test ${c}
 
 test-up:
-	docker-compose --profile testing up -d --wait test-mysql test-mongo test-clickhouse test-redis
+	docker-compose --profile testing up -d --wait test-mysql test-mongo test-clickhouse test-redis test-rabbitmq
 	docker-compose up -d --no-deps $(PHP_FPM_SERVICE)
 
 test-prepare: test-up
@@ -107,7 +108,7 @@ test-art:
 	docker-compose exec -e XDEBUG_MODE=off $(PHP_FPM_SERVICE) php tests/console.php ${c}
 
 test-down:
-	docker-compose --profile testing stop test-mysql test-mongo test-clickhouse test-redis
+	docker-compose --profile testing stop test-mysql test-mongo test-clickhouse test-redis test-rabbitmq
 
 check:
 	make code-analise
@@ -265,8 +266,8 @@ receiver-monitor:
 	make art c=receiver:monitor
 
 receiver-build:
-	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build go-cron-build
-	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE) $(GO_CRON_SERVICE)
+	docker-compose run --rm --no-deps $(RECEIVER_SERVICE) make -f go.mk go-build go-stats-build go-http-build go-console-build go-cron-build go-worker-build
+	docker-compose up -d --force-recreate $(RECEIVER_SERVICE) $(GO_HTTP_SERVICE) $(GO_CRON_SERVICE) $(GO_WORKER_SERVICE)
 
 # sconcur/sconcur is not required directly: sconcur/laravel pins it to an exact
 # version, because the .so and the PHP side cross a protocol boundary that changes

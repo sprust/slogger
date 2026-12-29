@@ -145,6 +145,26 @@ services:
       - "host.docker.internal:host-gateway"
     command: /app/bin/cron
 
+  go-worker:
+    container_name: ${DOCKER_CONTAINER_PREFIX:-sl}-go-worker
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: ./docker/receiver/Dockerfile
+      args:
+        - GROUP_ID=${DOCKER_GROUP_ID}
+        - USER_ID=${DOCKER_USER_ID}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: /app/bin/worker
+
   mysql:
     container_name: ${DOCKER_CONTAINER_PREFIX:-sl}-mysql
     restart: unless-stopped
@@ -355,6 +375,22 @@ services:
       interval: 2s
       timeout: 5s
       retries: 40
+
+  test-rabbitmq:
+    profiles:
+      - testing
+    image: rabbitmq:4.0-management-alpine
+    hostname: test-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: testing
+    tmpfs:
+      - /var/lib/rabbitmq:rw,size=256m
+    healthcheck:
+      test: rabbitmq-diagnostics -q check_running
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
 volumes:
   mysql:

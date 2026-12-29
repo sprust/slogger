@@ -12,9 +12,11 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 
+	commonConsole "slogger/internal/modules/common/infra/console"
 	serviceConsole "slogger/internal/modules/service/infra/console"
 	userConsole "slogger/internal/modules/user/infra/console"
 	"slogger/internal/platform/mysql"
+	"slogger/internal/platform/rabbitmq"
 	"slogger/pkg/foundation/console"
 )
 
@@ -28,18 +30,23 @@ func main() {
 	defer stop()
 
 	root := newRootCommand(
+		commonConsole.Init(),
 		serviceConsole.Init(),
 		userConsole.Init(),
 	)
 
 	execErr := root.ExecuteContext(ctx)
-	closeErr := mysql.Get().Close()
-
-	if closeErr != nil {
-		slog.Error("failed to close MySQL connection", "error", closeErr)
+	mysqlCloseErr := mysql.Get().Close()
+	if mysqlCloseErr != nil {
+		slog.Error("failed to close MySQL connection", "error", mysqlCloseErr)
 	}
 
-	if err := errors.Join(execErr, closeErr); err != nil {
+	rmqCloseErr := rabbitmq.Get().Close()
+	if rmqCloseErr != nil {
+		slog.Error("failed to close RabbitMQ connection", "error", rmqCloseErr)
+	}
+
+	if err := errors.Join(execErr, mysqlCloseErr, rmqCloseErr); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

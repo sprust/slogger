@@ -17,9 +17,11 @@ import (
 
 	"github.com/joho/godotenv"
 
+	"slogger/internal/config"
 	"slogger/internal/platform/clickhouse"
 	"slogger/internal/platform/mongodb"
 	"slogger/internal/platform/mysql"
+	"slogger/internal/platform/rabbitmq"
 )
 
 var (
@@ -34,6 +36,7 @@ var expectedTestingEnv = map[string]string{
 	"MONGODB_DB_TRACES":   "traces_test",
 	"CLICKHOUSE_URL":      "http://test-clickhouse:8123",
 	"CLICKHOUSE_DATABASE": "slogger_test",
+	"RABBITMQ_HOST":       "test-rabbitmq",
 }
 
 type Env struct {
@@ -42,6 +45,7 @@ type Env struct {
 	mysqlConn      *mysql.Connection
 	mongodbConn    *mongodb.Connection
 	clickhouseConn *clickhouse.Connection
+	rabbitmqConn   *rabbitmq.Connection
 }
 
 // New loads .env.testing, verifies that all storage targets point to
@@ -67,6 +71,10 @@ func New(t *testing.T) *Env {
 			defer cancel()
 
 			_ = env.mongodbConn.Close(ctx)
+		}
+
+		if env.rabbitmqConn != nil {
+			_ = env.rabbitmqConn.Close()
 		}
 	})
 
@@ -155,6 +163,17 @@ func (e *Env) Clickhouse() *clickhouse.Connection {
 	}
 
 	return e.clickhouseConn
+}
+
+func (e *Env) Rabbitmq() *rabbitmq.Connection {
+	e.t.Helper()
+
+	if e.rabbitmqConn == nil {
+		cfg := config.LoadRabbitmqFromEnv()
+		e.rabbitmqConn = rabbitmq.New(cfg.AMQPURL(), cfg.QueuePrefix())
+	}
+
+	return e.rabbitmqConn
 }
 
 func Ptr[T any](value T) *T {

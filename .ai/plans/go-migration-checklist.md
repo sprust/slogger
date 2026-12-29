@@ -73,9 +73,9 @@
 
 - [x] `pkg/foundation/events`: типизированная шина `Bus` (`Subscribe`, `Publish`, `PublishAny`, `Register(modules...)`, `Freeze`, `recover`).
 - [x] `pkg/foundation/dispatcher`: единый `Dispatcher` (`PublishEvent`, `DispatchJob`, `Report`), `JobSpec[P]` как единая точка правды (`WithVersion`/`WithDelay`/`WithMaxAttempts`/`WithBackoff`/`WithTimeout` + `FixedBackoff`/`ExponentialBackoff`), `JobRegistry` + `JobModule` + `TypedJobHandler`, `ErrorClassifier` (`FailPermanently`/`FailWithRetryAfter`), allow-list очередей и джоб + `internal/testkit/fake_dispatcher.go`.
-- [ ] `internal/platform/rabbitmq`: клиент на `github.com/rabbitmq/amqp091-go`, publisher, consumer pool (QoS prefetch, reconnect, retry/TTL/DLQ, graceful shutdown).
-- [ ] Команда `queues:declare` в `cmd/console` (объявление топологии очередей).
-- [ ] Бинарник `cmd/worker/main.go` + сервис `go-worker` в `docker-compose.yml`, конвенция `internal/modules/<mod>/infra/{jobs,listeners}`.
+- [x] `internal/platform/rabbitmq` + `internal/config/internal/rabbitmqConfig`: клиент на `github.com/rabbitmq/amqp091-go`, publisher (Publisher Confirms), topology (main + retry + DLQ), consumer pool (QoS prefetch, reconnect, retry/backoff/`RetryAfter`/DLQ, graceful shutdown через `app.RunWithTimeout`), `test-rabbitmq` и сквозной интеграционный тест.
+- [x] Команда `queues:declare` в `cmd/console` (`internal/modules/common/infra/console`).
+- [x] Бинарник `cmd/worker/main.go` + сервис `go-worker` в `docker-compose.yml`, сборка `go-worker-build`, конвенция `infra/jobs/<jobName>` + `infra/listeners` (`Event -> Listener -> DispatchJob`) в `docs/architecture.md`.
 
 ---
 

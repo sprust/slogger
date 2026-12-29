@@ -282,6 +282,14 @@ func (j *typedJob[P]) QueueName() string {
 	return j.spec.Queue()
 }
 
+func (j *typedJob[P]) JobVersion() int {
+	if j == nil || j.spec == nil {
+		return DefaultJobVersion
+	}
+
+	return j.spec.Version()
+}
+
 func (j *typedJob[P]) MarshalPayload() ([]byte, error) {
 	if j == nil || j.spec == nil {
 		return nil, ErrNilJob
