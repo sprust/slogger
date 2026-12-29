@@ -71,8 +71,8 @@
 
 Детальная спецификация — в [`.ai/plans/go-events-and-queues.md`](go-events-and-queues.md).
 
-- [ ] `pkg/foundation/events`: типизированная шина `Bus` (`Subscribe`, `Publish`, `Freeze`, `recover`).
-- [ ] `pkg/foundation/dispatcher`: единый `Dispatcher` (`PublishEvent`, `DispatchJob`, `Report`), allow-list очередей и джоб.
+- [x] `pkg/foundation/events`: типизированная шина `Bus` (`Subscribe`, `Publish`, `PublishAny`, `Register(modules...)`, `Freeze`, `recover`).
+- [x] `pkg/foundation/dispatcher`: единый `Dispatcher` (`PublishEvent`, `DispatchJob`, `Report`), `JobSpec[P]` как единая точка правды (`WithVersion`/`WithDelay`/`WithMaxAttempts`/`WithBackoff`/`WithTimeout` + `FixedBackoff`/`ExponentialBackoff`), `JobRegistry` + `JobModule` + `TypedJobHandler`, `ErrorClassifier` (`FailPermanently`/`FailWithRetryAfter`), allow-list очередей и джоб + `internal/testkit/fake_dispatcher.go`.
 - [ ] `internal/platform/rabbitmq`: клиент на `github.com/rabbitmq/amqp091-go`, publisher, consumer pool (QoS prefetch, reconnect, retry/TTL/DLQ, graceful shutdown).
 - [ ] Команда `queues:declare` в `cmd/console` (объявление топологии очередей).
 - [ ] Бинарник `cmd/worker/main.go` + сервис `go-worker` в `docker-compose.yml`, конвенция `internal/modules/<mod>/infra/{jobs,listeners}`.
